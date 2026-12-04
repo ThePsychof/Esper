@@ -1,0 +1,9 @@
+.gradle/
+.kotlin/
+**/build/
+local.properties
+
+# Local Android release-signing material
+*.jks
+*.keystore
+keystore.properties

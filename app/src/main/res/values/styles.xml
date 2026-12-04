@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.Esper" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/esper_brand_background</item>
+    </style>
+</resources>

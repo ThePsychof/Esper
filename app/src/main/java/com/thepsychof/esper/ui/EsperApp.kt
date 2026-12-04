@@ -1,0 +1,328 @@
+package com.thepsychof.esper.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.text.font.FontWeight
+import com.thepsychof.esper.R
+import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.components.EsperGlyph
+import com.thepsychof.esper.ui.components.EsperIcon
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.thepsychof.esper.ui.screens.BrowseSection
+import com.thepsychof.esper.ui.screens.LibraryScreen
+import com.thepsychof.esper.ui.screens.MediaBrowseScreen
+import com.thepsychof.esper.ui.screens.MediaDetailsScreen
+import com.thepsychof.esper.ui.screens.PlayerScreen
+import com.thepsychof.esper.ui.screens.SettingsScreen
+import com.thepsychof.esper.ui.screens.SyncScreen
+
+private data class AppDestination(val route: String, val label: String, val icon: EsperGlyph)
+
+private val destinations = listOf(
+    AppDestination("home", "Home", EsperGlyph.HOME),
+    AppDestination("movies", "Movies", EsperGlyph.MOVIE),
+    AppDestination("tv", "TV Shows", EsperGlyph.TV),
+    AppDestination("library", "Library", EsperGlyph.LIBRARY),
+)
+
+@Composable
+fun EsperApp(
+    modifier: Modifier = Modifier,
+    traktAuthorizationCallback: Uri? = null,
+    onTraktCallbackHandled: () -> Unit = {},
+) {
+    val navController = rememberNavController()
+    val backStackEntry = navController.currentBackStackEntryAsState()
+    val currentDestination = backStackEntry.value?.destination
+    val isImmersive = currentDestination?.route?.startsWith("player") == true ||
+        currentDestination?.route?.startsWith("details") == true
+    var pendingTraktCallback by remember { mutableStateOf<Uri?>(null) }
+
+    LaunchedEffect(traktAuthorizationCallback) {
+        if (traktAuthorizationCallback != null) {
+            pendingTraktCallback = traktAuthorizationCallback
+            if (currentDestination?.route != "sync") {
+                navController.navigate("sync") { launchSingleTop = true }
+            }
+        }
+    }
+
+    fun openPlayer(uri: String, title: String, mediaFileId: Long? = null) {
+        navController.navigate(
+            "player?uri=${Uri.encode(uri)}&title=${Uri.encode(title)}&mediaFileId=${mediaFileId ?: -1}",
+        )
+    }
+    fun openDetails(mediaFileId: Long) {
+        navController.navigate("details/$mediaFileId")
+    }
+
+    Scaffold(
+        modifier = modifier,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            if (!isImmersive) {
+                MainTopBar(
+                    onOpenSettings = {
+                        navController.navigate("settings") { launchSingleTop = true }
+                    },
+                    onOpenSync = {
+                        navController.navigate("sync") { launchSingleTop = true }
+                    },
+                )
+            }
+        },
+        bottomBar = {
+            if (!isImmersive) NavigationBar(
+                containerColor = EsperColors.BackgroundElevated,
+                contentColor = EsperColors.Muted,
+                tonalElevation = 0.dp,
+            ) {
+                destinations.forEach { destination ->
+                    val selected = currentDestination
+                        ?.hierarchy
+                        ?.any { it.route == destination.route } == true
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = {
+                            navController.navigate(destination.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = {
+                            EsperIcon(
+                                destination.icon,
+                                contentDescription = "${destination.label} tab",
+                                modifier = Modifier.size(22.dp),
+                                tint = if (selected) EsperColors.Cyan else EsperColors.Muted,
+                            )
+                        },
+                        label = { Text(destination.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = EsperColors.Cyan,
+                            selectedTextColor = EsperColors.Cyan,
+                            indicatorColor = EsperColors.Cyan.copy(alpha = 0.12f),
+                            unselectedIconColor = EsperColors.Muted,
+                            unselectedTextColor = EsperColors.Muted,
+                        ),
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = "home",
+            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
+        ) {
+            composable("home") {
+                val context = LocalContext.current
+                val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) {
+                        val title = runCatching {
+                            context.contentResolver.query(
+                                uri,
+                                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                                null,
+                                null,
+                                null,
+                            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                        }.getOrNull() ?: uri.lastPathSegment ?: "Video"
+                        openPlayer(uri.toString(), title)
+                    }
+                }
+                MediaBrowseScreen(
+                    BrowseSection.HOME,
+                    onPlay = { openPlayer(it.contentUri, it.displayName, it.id) },
+                    onOpenVideo = { picker.launch(arrayOf("video/*")) },
+                    onOpenDetails = ::openDetails,
+                )
+            }
+            composable("movies") {
+                MediaBrowseScreen(
+                    BrowseSection.MOVIES,
+                    onPlay = { openPlayer(it.contentUri, it.displayName, it.id) },
+                    onOpenDetails = ::openDetails,
+                )
+            }
+            composable("tv") {
+                MediaBrowseScreen(
+                    BrowseSection.SHOWS,
+                    onPlay = { openPlayer(it.contentUri, it.displayName, it.id) },
+                    onOpenDetails = ::openDetails,
+                )
+            }
+            composable("unknown") {
+                MediaBrowseScreen(
+                    BrowseSection.UNKNOWN,
+                    onPlay = { openPlayer(it.contentUri, it.displayName, it.id) },
+                    onOpenDetails = ::openDetails,
+                )
+            }
+            composable("library") {
+                LibraryScreen(
+                    onPlay = { openPlayer(it.contentUri, it.displayName, it.id) },
+                    onOpenUnknown = { navController.navigate("unknown") },
+                )
+            }
+            composable("settings") {
+                SettingsScreen(
+                    onOpenLibrary = { navController.navigate("library") },
+                    onOpenSync = { navController.navigate("sync") { launchSingleTop = true } },
+                )
+            }
+            composable("sync") {
+                SyncScreen(
+                    authorizationCallback = pendingTraktCallback,
+                    onAuthorizationCallbackHandled = {
+                        pendingTraktCallback = null
+                        onTraktCallbackHandled()
+                    },
+                )
+            }
+            composable(
+                route = "player?uri={uri}&title={title}&mediaFileId={mediaFileId}",
+                arguments = listOf(
+                    navArgument("uri") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("title") { type = NavType.StringType; defaultValue = "Video" },
+                    navArgument("mediaFileId") { type = NavType.LongType; defaultValue = -1L },
+                ),
+            ) { entry ->
+                PlayerScreen(
+                    uri = entry.arguments?.getString("uri").orEmpty(),
+                    title = entry.arguments?.getString("title") ?: "Video",
+                    mediaFileId = entry.arguments?.getLong("mediaFileId")?.takeIf { it > 0 },
+                    onBack = { navController.popBackStack() },
+                    onPlayNext = { file ->
+                        navController.popBackStack()
+                        openPlayer(file.contentUri, file.displayName, file.id)
+                    },
+                )
+            }
+            composable(
+                route = "details/{mediaFileId}",
+                arguments = listOf(navArgument("mediaFileId") { type = NavType.LongType }),
+            ) { entry ->
+                MediaDetailsScreen(
+                    mediaFileId = entry.arguments?.getLong("mediaFileId") ?: -1L,
+                    onPlay = { openPlayer(it.contentUri, it.displayName, it.id) },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainTopBar(
+    onOpenSettings: () -> Unit,
+    onOpenSync: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Surface(color = EsperColors.Background, contentColor = EsperColors.Text) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                )
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.esper_brand_logo),
+                contentDescription = "Esper logo",
+                modifier = Modifier.size(28.dp),
+                contentScale = ContentScale.Fit,
+            )
+            Spacer(Modifier.size(8.dp))
+            Text(
+                "ESPER",
+                color = EsperColors.Cyan,
+                fontWeight = FontWeight.Bold,
+                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                letterSpacing = 2.sp,
+            )
+            Spacer(Modifier.weight(1f))
+            Box {
+                IconButton(onClick = { expanded = true }) {
+                    EsperIcon(EsperGlyph.MENU, "Open navigation menu", Modifier.size(24.dp), EsperColors.Cyan)
+                }
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Settings") },
+                        leadingIcon = {
+                            EsperIcon(EsperGlyph.SETTINGS, null, Modifier.size(20.dp), EsperColors.Cyan)
+                        },
+                        onClick = {
+                            expanded = false
+                            onOpenSettings()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Sync") },
+                        leadingIcon = {
+                            EsperIcon(EsperGlyph.SYNC, null, Modifier.size(20.dp), EsperColors.Violet)
+                        },
+                        onClick = {
+                            expanded = false
+                            onOpenSync()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+

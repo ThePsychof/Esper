@@ -1,0 +1,368 @@
+package com.thepsychof.esper.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.thepsychof.esper.data.BrowseEntry
+import com.thepsychof.esper.data.MediaFile
+import com.thepsychof.esper.data.WatchState
+import com.thepsychof.esper.ui.BrowseViewModel
+import com.thepsychof.esper.ui.components.ArtworkImage
+import com.thepsychof.esper.ui.components.ArtworkRequests
+import com.thepsychof.esper.ui.components.TitleCardLayout
+import com.thepsychof.esper.ui.components.ContentHeading
+import com.thepsychof.esper.ui.components.EmptyCinemaState
+import com.thepsychof.esper.ui.components.EsperGlyph
+import com.thepsychof.esper.ui.components.EsperIcon
+import com.thepsychof.esper.ui.theme.EsperColors
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+fun MediaDetailsScreen(
+    mediaFileId: Long,
+    onPlay: (MediaFile) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: BrowseViewModel = viewModel(),
+) {
+    val entries by viewModel.entries.collectAsStateWithLifecycle()
+    val candidates by viewModel.candidates.collectAsStateWithLifecycle()
+    val loadingKey by viewModel.loadingKey.collectAsStateWithLifecycle()
+    val error by viewModel.error.collectAsStateWithLifecycle()
+    val entry = entries.firstOrNull { it.file.id == mediaFileId }
+    if (entry == null) {
+        Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            OutlinedButton(onClick = onBack) {
+                EsperIcon(EsperGlyph.BACK, null, Modifier.size(18.dp), EsperColors.Text)
+                Text("Back")
+            }
+            EmptyCinemaState(
+                title = "This item is unavailable",
+                description = "The file may have been removed from its selected folder.",
+            )
+        }
+        return
+    }
+
+    val show = entry.show
+    val showEntries = entries.filter { show != null && it.show?.id == show.id }
+    val title = entry.movie?.title ?: show?.title ?: entry.file.displayName.substringBeforeLast('.')
+    val year = entry.movie?.year?.toString() ?: show?.firstAirDate?.take(4)
+    val description = entry.movie?.overview ?: show?.overview
+        ?: "This item is part of your local library. Use Library's MT action to identify its metadata."
+    val backdrop = when {
+        entry.movie != null -> ArtworkRequests.movieBackdrop(entry.movie)
+        show != null -> ArtworkRequests.showBackdrop(show, entry.file.id)
+        else -> ArtworkRequests.local(title, TitleCardLayout.LANDSCAPE)
+    }
+    val poster = when {
+        entry.movie != null -> ArtworkRequests.moviePoster(entry.movie)
+        show != null -> ArtworkRequests.showPoster(show, entry.file.id)
+        else -> ArtworkRequests.local(title)
+    }
+    val detailsArtworkHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.42f)
+        .coerceIn(220.dp, 330.dp)
+    val metadataKey = when {
+        entry.movie != null -> "movie:${entry.movie.id}"
+        show != null -> "show:${show.id}"
+        else -> "file:${entry.file.id}"
+    }
+    val canManuallyMatch = when {
+        entry.movie != null -> entry.movie.tmdbId == null
+        show != null -> show.tmdbId == null
+        else -> false
+    }
+    var manualMetadataTitle by remember(entry.file.id) { mutableStateOf(title) }
+
+    LazyColumn(modifier.fillMaxSize()) {
+        item {
+            Box(Modifier.fillMaxWidth().height(detailsArtworkHeight)) {
+                ArtworkImage(
+                    request = backdrop,
+                    contentDescription = "$title backdrop",
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to EsperColors.Background.copy(alpha = 0.02f),
+                            0.44f to EsperColors.Background.copy(alpha = 0.4f),
+                            1f to EsperColors.Background,
+                        ),
+                    ),
+                )
+                OutlinedButton(
+                    onClick = onBack,
+                    modifier = Modifier.align(Alignment.TopStart).padding(18.dp),
+                ) {
+                    EsperIcon(EsperGlyph.BACK, null, Modifier.size(18.dp), EsperColors.Text)
+                    Text("Back")
+                }
+                Column(
+                    Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        if (show != null) "SERIES FROM YOUR LIBRARY" else "FROM YOUR LIBRARY",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EsperColors.Cyan,
+                    )
+                    Text(title, style = MaterialTheme.typography.headlineLarge, color = EsperColors.Text)
+                    Text(
+                        listOfNotNull(year, entry.movie?.let { "Movie" }, show?.let { "${showEntries.size} episodes" })
+                            .joinToString("  ·  "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = EsperColors.Muted,
+                    )
+                }
+            }
+        }
+        item {
+            Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ArtworkImage(
+                        poster,
+                        "$title poster",
+                        Modifier.size(width = 92.dp, height = 136.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            listOfNotNull(year, entry.movie?.let { "Movie" }, show?.let { "TV series" })
+                                .joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = EsperColors.Muted,
+                        )
+                    }
+                }
+                Text(description, style = MaterialTheme.typography.bodyLarge, color = EsperColors.Text)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(onClick = { onPlay(entry.file) }) {
+                        EsperIcon(EsperGlyph.PLAY, null, Modifier.size(18.dp), EsperColors.Background)
+                        Text(if ((entry.status?.positionMs ?: 0) > 0 && entry.status?.isWatched != true) "Resume" else "Play")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.setFileStatus(
+                                entry.file.id,
+                                if (entry.status?.isWatched == true) WatchState.NONE else WatchState.FINISHED,
+                            )
+                        },
+                    ) {
+                        EsperIcon(EsperGlyph.CHECK, null, Modifier.size(18.dp), EsperColors.Cyan)
+                        Text(if (entry.status?.isWatched == true) "Watched" else "Mark watched")
+                    }
+                }
+                if (canManuallyMatch) {
+                    OutlinedTextField(
+                        value = manualMetadataTitle,
+                        onValueChange = { manualMetadataTitle = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Manual metadata title") },
+                        singleLine = true,
+                    )
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (canManuallyMatch) {
+                        OutlinedButton(
+                            onClick = { viewModel.search(entry, manualMetadataTitle) },
+                            enabled = loadingKey != metadataKey && manualMetadataTitle.isNotBlank(),
+                        ) {
+                            if (loadingKey == metadataKey) CircularProgressIndicator(Modifier.size(16.dp))
+                            else Text("Search TMDB")
+                        }
+                    }
+                    if (show != null) {
+                        OutlinedButton(onClick = { viewModel.setShowStatus(show.id, WatchState.FINISHED) }) {
+                            Text("Mark show watched")
+                        }
+                        OutlinedButton(onClick = { viewModel.setShowStatus(show.id, WatchState.NONE) }) {
+                            Text("Clear")
+                        }
+                    }
+                }
+                if (canManuallyMatch) {
+                    error?.let {
+                        Text(it, color = EsperColors.Error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    candidates[metadataKey].orEmpty().forEach { candidate ->
+                        OutlinedButton(
+                            onClick = { viewModel.choose(entry, candidate) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "Use ${candidate.title}${candidate.year?.let { " ($it)" }.orEmpty()}",
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (candidates.containsKey(metadataKey) && candidates[metadataKey].isNullOrEmpty()) {
+                        Text(
+                            "No matches. Edit the title and try again.",
+                            color = EsperColors.Muted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                Text(
+                    when {
+                        entry.status?.isWatched == true -> "Finished"
+                        entry.status != null -> "Continue watching · ${entry.status.positionMs / 60_000} min"
+                        else -> "Not started"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (entry.status?.isWatched == true) EsperColors.Cyan else EsperColors.Muted,
+                )
+            }
+        }
+        if (show != null) {
+            item {
+                ContentHeading(
+                    "Episodes",
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                    trailing = "${showEntries.count { it.status?.isWatched == true }} / ${showEntries.size} watched",
+                )
+            }
+            showEntries.groupBy { it.season?.seasonNumber }.toSortedMap(compareBy { it ?: Int.MAX_VALUE })
+                .forEach { (seasonNumber, episodes) ->
+                    val seasonId = episodes.firstNotNullOfOrNull { it.season?.id }
+                    item(key = "season-header-$seasonNumber") {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    buildString {
+                                        append(if (seasonNumber == null) "Season unknown" else "Season $seasonNumber")
+                                        append(" · ")
+                                        append(episodes.size)
+                                        append(if (episodes.size == 1) " episode" else " episodes")
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (seasonId != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.setSeasonStatus(seasonId, WatchState.FINISHED)
+                                        },
+                                    ) {
+                                        Text("Mark watched")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    items(episodes.sortedBy { it.episode?.episodeNumber }, key = { "episode-${it.file.id}" }) { episode ->
+                        EpisodeDetailRow(episode, onPlay, viewModel)
+                    }
+                }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeDetailRow(
+    entry: BrowseEntry,
+    onPlay: (MediaFile) -> Unit,
+    viewModel: BrowseViewModel,
+) {
+    val episode = entry.episode
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp)
+            .clickable { onPlay(entry.file) },
+        color = EsperColors.Surface,
+        shape = RoundedCornerShape(14.dp),
+    ) {
+        Row(
+            Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ArtworkImage(
+                ArtworkRequests.episode(
+                    episode,
+                    entry.show?.title ?: entry.file.displayName.substringBeforeLast('.'),
+                ),
+                "Episode thumbnail",
+                Modifier.size(width = 112.dp, height = 68.dp),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "E${episode?.episodeNumber ?: "?"} · ${episode?.title ?: entry.file.displayName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                )
+                Text(
+                    if (entry.status?.isWatched == true) "Watched" else "Not watched",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (entry.status?.isWatched == true) EsperColors.Cyan else EsperColors.Muted,
+                )
+            }
+            OutlinedButton(
+                onClick = {
+                    episode?.let {
+                        viewModel.setEpisodeStatus(
+                            it.id,
+                            if (entry.status?.isWatched == true) WatchState.NONE else WatchState.FINISHED,
+                        )
+                    }
+                },
+                enabled = episode != null,
+            ) {
+                Text(if (entry.status?.isWatched == true) "Undo" else "Watched")
+            }
+        }
+    }
+}

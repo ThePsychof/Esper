@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#080b12">
+    <link rel="icon" type="image/png" sizes="16x16" href="../assets/brand/web/favicon-16.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="../assets/brand/web/favicon-32.png">
+    <link rel="icon" type="image/png" sizes="48x48" href="../assets/brand/web/favicon-48.png">
+    <link rel="apple-touch-icon" href="../assets/brand/web/apple-touch-icon.png">
+    <link rel="manifest" href="./site.webmanifest">
+    <title>Esper | Trakt authorization</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #080b12;
+        color: #f3f6fb;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        display: grid;
+        min-height: 100vh;
+        min-height: 100svh;
+        margin: 0;
+        padding: 24px;
+        place-items: center;
+        background:
+          radial-gradient(ellipse at 50% 35%, rgb(0 229 255 / 10%), transparent 48%),
+          #080b12;
+      }
+
+      main {
+        width: min(100%, 440px);
+        padding: clamp(28px, 8vw, 44px);
+        border: 1px solid rgb(0 229 255 / 20%);
+        border-radius: 24px;
+        background: rgb(15 20 30 / 92%);
+        box-shadow: 0 0 48px rgb(0 229 255 / 8%);
+        text-align: center;
+      }
+
+      .brand {
+        display: block;
+        width: 76px;
+        height: 76px;
+        margin: 0 auto 12px;
+        object-fit: contain;
+      }
+
+      .brand-name {
+        margin: 0;
+        color: #f5f8ff;
+        font-size: 2rem;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        text-shadow: 0 0 22px rgb(0 229 255 / 48%);
+      }
+
+      .provider {
+        margin: 10px 0 0;
+        color: #9aa8bc;
+        font-size: 0.9rem;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+
+      .indicator {
+        display: grid;
+        width: 52px;
+        height: 52px;
+        margin: 34px auto 20px;
+        place-items: center;
+        border: 1px solid rgb(0 229 255 / 35%);
+        border-radius: 50%;
+        color: #00e5ff;
+        background: rgb(0 229 255 / 8%);
+      }
+
+      .spinner {
+        width: 22px;
+        height: 22px;
+        border: 2px solid rgb(0 229 255 / 25%);
+        border-top-color: #00e5ff;
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+      }
+
+      .indicator[data-state="success"] {
+        color: #63f5c5;
+        border-color: rgb(99 245 197 / 35%);
+        background: rgb(99 245 197 / 8%);
+      }
+
+      .indicator[data-state="error"] {
+        color: #ff8296;
+        border-color: rgb(255 130 150 / 35%);
+        background: rgb(255 130 150 / 8%);
+      }
+
+      .indicator[data-state="success"]::after {
+        content: "✓";
+        font-size: 1.5rem;
+        font-weight: 700;
+      }
+
+      .indicator[data-state="error"]::after {
+        content: "!";
+        font-size: 1.5rem;
+        font-weight: 700;
+      }
+
+      .indicator[data-state="success"] .spinner,
+      .indicator[data-state="error"] .spinner {
+        display: none;
+      }
+
+      h2 {
+        margin: 0;
+        font-size: clamp(1.25rem, 5vw, 1.55rem);
+      }
+
+      .message {
+        margin: 12px 0 0;
+        color: #aab5c5;
+        font-size: 1rem;
+        line-height: 1.65;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          scroll-behavior: auto !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img class="brand" src="../assets/brand/web/pwa-192.png" alt="Esper logo" width="76" height="76">
+      <h1 class="brand-name">Esper</h1>
+      <p class="provider">Trakt connection</p>
+      <div class="indicator" id="indicator" role="status" aria-label="Completing authorization">
+        <span class="spinner" aria-hidden="true"></span>
+      </div>
+      <h2 id="heading">Completing authorization</h2>
+      <p class="message" id="message" aria-live="polite">
+        Please wait while Esper checks the Trakt authorization response.
+      </p>
+      <noscript>
+        <p class="message">Return to Esper to finish connecting Trakt. If the connection did not complete, start again from Sync in Esper.</p>
+      </noscript>
+    </main>
+    <script>
+      (() => {
+        const callback = (() => {
+          const parameters = new URLSearchParams(window.location.search);
+          const codes = parameters.getAll("code");
+          const states = parameters.getAll("state");
+          return {
+            hasCode: codes.length === 1 &&
+              codes[0].length > 0 &&
+              codes[0].length <= 4096 &&
+              codes[0] === codes[0].trim() &&
+              !/\s/.test(codes[0]),
+            hasState: states.length === 1 && /^[A-Za-z0-9._~-]{32}$/.test(states[0]),
+            hasError: parameters.has("error")
+          };
+        })();
+
+        // Remove OAuth query values from the visible URL and browser history.
+        window.history.replaceState(null, document.title, window.location.pathname);
+
+        const indicator = document.getElementById("indicator");
+        const heading = document.getElementById("heading");
+        const message = document.getElementById("message");
+
+        if (callback.hasError) {
+          indicator.dataset.state = "error";
+          indicator.setAttribute("aria-label", "Authorization failed");
+          heading.textContent = "Authorization was not completed";
+          message.textContent = "Trakt could not authorize this connection. Return to Esper and try connecting again.";
+        } else if (callback.hasCode && callback.hasState) {
+          indicator.dataset.state = "success";
+          indicator.setAttribute("aria-label", "Authorization response received");
+          heading.textContent = "Authorization response received";
+          message.textContent = "Return to Esper to securely finish connecting your Trakt account.";
+        } else {
+          indicator.dataset.state = "error";
+          indicator.setAttribute("aria-label", "Authorization response incomplete");
+          heading.textContent = "Authorization response incomplete";
+          message.textContent = "This link is missing required authorization details. Start the Trakt connection again from Esper.";
+        }
+      })();
+    </script>
+  </body>
+</html>

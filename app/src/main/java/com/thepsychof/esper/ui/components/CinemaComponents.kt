@@ -1,0 +1,366 @@
+package com.thepsychof.esper.ui.components
+
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.thepsychof.esper.data.TmdbArtworkCache
+import com.thepsychof.esper.ui.theme.EsperColors
+import java.io.IOException
+
+@Composable
+fun ArtworkImage(
+    request: ArtworkRequest,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
+    val context = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    val isVisible = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    var bitmap by remember(
+        request.metadataUrl,
+        request.title,
+        request.layout,
+        request.mediaFileId,
+        request.episodeNumber,
+    ) {
+        mutableStateOf<Bitmap?>(null)
+    }
+
+    LaunchedEffect(
+        request.metadataUrl,
+        request.title,
+        request.layout,
+        request.mediaFileId,
+        request.episodeNumber,
+        isVisible,
+    ) {
+        if (!isVisible) {
+            bitmap = null
+            return@LaunchedEffect
+        }
+        val url = request.metadataUrl
+        val remoteBitmap = if (url == null) {
+            null
+        } else {
+            val mediaFileId = request.mediaFileId
+            if (mediaFileId == null) {
+                Log.w("EsperArtwork", "TMDB artwork request had no local media owner.")
+                null
+            } else {
+                try {
+                    TmdbArtworkCache.get(context).load(mediaFileId, url)
+                } catch (error: IOException) {
+                    Log.w("EsperArtwork", "Could not load persisted TMDB artwork.", error)
+                    null
+                }
+            }
+        }
+        bitmap = remoteBitmap ?: NeonTitleCardRenderer.loadOrCreate(context, request)
+    }
+
+    Box(
+        modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(EsperColors.SurfaceHigh, EsperColors.BackgroundElevated, EsperColors.Surface),
+                ),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        val loadedBitmap = bitmap
+        if (loadedBitmap == null) {
+            Box(Modifier.fillMaxSize().background(EsperColors.BackgroundElevated))
+        } else {
+            Crossfade(
+                targetState = loadedBitmap,
+                animationSpec = tween(500),
+                label = "artwork-crossfade",
+            ) { visibleBitmap ->
+                Image(
+                    painter = BitmapPainter(visibleBitmap.asImageBitmap()),
+                    contentDescription = contentDescription,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = contentScale,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PosterCard(
+    title: String,
+    subtitle: String?,
+    artwork: ArtworkRequest,
+    watched: Boolean,
+    progress: Float?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .widthPoster()
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = "Open $title details" },
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.68f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(EsperColors.Surface)
+                .then(
+                    if (progress != null) {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            val barHeight = 3.dp.toPx()
+                            drawRect(
+                                color = EsperColors.Background,
+                                topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - barHeight),
+                                size = androidx.compose.ui.geometry.Size(size.width, barHeight),
+                            )
+                            drawRect(
+                                color = EsperColors.Cyan,
+                                topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - barHeight),
+                                size = androidx.compose.ui.geometry.Size(size.width * progress.coerceIn(0f, 1f), barHeight),
+                            )
+                        }
+                    } else Modifier
+                ),
+        ) {
+            ArtworkImage(
+                request = artwork,
+                contentDescription = "$title poster",
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (watched) {
+                Surface(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    color = EsperColors.Background.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(50),
+                ) {
+                Box(Modifier.padding(5.dp).size(18.dp), contentAlignment = Alignment.Center) {
+                    EsperIcon(EsperGlyph.CHECK, "Watched", Modifier.fillMaxSize(), EsperColors.Cyan)
+                }
+                }
+            }
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = EsperColors.Text,
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = EsperColors.Muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun HeroBanner(
+    artwork: ArtworkRequest,
+    eyebrow: String,
+    title: String,
+    description: String,
+    onPlay: (() -> Unit)?,
+    onDetails: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bannerHeight = (LocalConfiguration.current.screenHeightDp.dp * 0.55f)
+        .coerceIn(250.dp, 430.dp)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(bannerHeight)
+            .clip(RoundedCornerShape(24.dp))
+            .background(EsperColors.BackgroundElevated),
+    ) {
+        ArtworkImage(
+            request = artwork,
+            contentDescription = "$title backdrop",
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.04f),
+                        0.38f to EsperColors.Background.copy(alpha = 0.36f),
+                        1f to EsperColors.Background,
+                    ),
+                ),
+        )
+        Column(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Text(
+                eyebrow.uppercase(),
+                style = MaterialTheme.typography.labelMedium,
+                color = EsperColors.Cyan,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                title,
+                style = MaterialTheme.typography.headlineLarge,
+                color = EsperColors.Text,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = EsperColors.Text.copy(alpha = 0.82f),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (onPlay != null) {
+                    androidx.compose.material3.Button(onClick = onPlay) {
+                        EsperIcon(EsperGlyph.PLAY, null, Modifier.size(18.dp), EsperColors.Background)
+                        Text("Play")
+                    }
+                }
+                androidx.compose.material3.OutlinedButton(onClick = onDetails) {
+                    Text("Details")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ContentHeading(title: String, modifier: Modifier = Modifier, trailing: String? = null) {
+    Row(
+        modifier.fillMaxWidth().padding(top = 22.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            color = EsperColors.Text,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (trailing != null) {
+            Text(trailing, style = MaterialTheme.typography.labelMedium, color = EsperColors.Muted)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NeonPullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val state = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier,
+        state = state,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = state,
+                isRefreshing = isRefreshing,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp),
+                color = EsperColors.Cyan,
+                containerColor = EsperColors.SurfaceHigh,
+            )
+        },
+        content = content,
+    )
+}
+
+@Composable
+fun EmptyCinemaState(
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    action: (@Composable () -> Unit)? = null,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(EsperColors.BackgroundElevated)
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = EsperColors.Text)
+        Text(description, style = MaterialTheme.typography.bodyMedium, color = EsperColors.Muted)
+        action?.invoke()
+    }
+}
+
+private fun Modifier.widthPoster(): Modifier = this.then(Modifier.width(142.dp))
+

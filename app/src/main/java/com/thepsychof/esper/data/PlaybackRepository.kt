@@ -1,0 +1,221 @@
+package com.thepsychof.esper.data
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+
+data class ContinueWatchingItem(
+    val mediaFile: MediaFile,
+    val status: PlaybackStatus,
+)
+
+data class EpisodePlaybackInfo(
+    val showTitle: String,
+    val episodeTitle: String?,
+    val seasonNumber: Int?,
+    val episodeNumber: Int,
+)
+
+data class PlaybackQueueItem(
+    val mediaFile: MediaFile,
+    val title: String,
+    val subtitle: String? = null,
+    val seasonNumber: Int? = null,
+    val movie: Movie? = null,
+    val episode: Episode? = null,
+    val show: TvShow? = null,
+    val status: PlaybackStatus? = null,
+)
+
+class PlaybackRepository(private val database: EsperDatabase) {
+    fun observeContinueWatching(): Flow<List<ContinueWatchingItem>> =
+        combine(
+            database.mediaFileDao().observeAvailable(),
+            database.playbackStatusDao().observeAll(),
+        ) { files, statuses ->
+            val filesById = files.associateBy { it.id }
+            statuses.mapNotNull { status ->
+                val file = filesById[status.mediaFileId]
+                if (!status.isWatched && status.positionMs > 0 &&
+                    (status.durationMs <= 0 || status.positionMs < status.durationMs) && file != null
+                ) {
+                    ContinueWatchingItem(file, status)
+                } else {
+                    null
+                }
+            }.sortedByDescending { it.status.updatedAt }
+        }
+
+    suspend fun status(mediaFileId: Long): PlaybackStatus? =
+        database.playbackStatusDao().findByMediaFileId(mediaFileId)
+
+    suspend fun nextEpisode(mediaFileId: Long): MediaFile? {
+        val episode = database.episodeDao().findNextAvailable(mediaFileId) ?: return null
+        return database.mediaFileDao().findById(episode.mediaFileId)?.takeIf { it.isAvailable }
+    }
+
+    suspend fun previousEpisode(mediaFileId: Long): MediaFile? {
+        val current = database.episodeDao().findByMediaFileId(mediaFileId) ?: return null
+        val seasonNumbers = database.seasonDao().getAll().associate { it.id to it.seasonNumber }
+        val availableFiles = database.mediaFileDao().getAvailable().associateBy { it.id }
+        return database.episodeDao().getForShow(current.tvShowId)
+            .asSequence()
+            .filter { it.mediaFileId != mediaFileId && it.mediaFileId in availableFiles }
+            .sortedWith(compareBy({ seasonNumbers[it.seasonId] ?: 0 }, { it.episodeNumber }))
+            .lastOrNull { episode ->
+                val currentSeason = seasonNumbers[current.seasonId] ?: 0
+                val episodeSeason = seasonNumbers[episode.seasonId] ?: 0
+                episodeSeason < currentSeason ||
+                    (episodeSeason == currentSeason && episode.episodeNumber < current.episodeNumber)
+            }
+            ?.let { availableFiles[it.mediaFileId] }
+    }
+
+    suspend fun playbackQueue(mediaFileId: Long): List<PlaybackQueueItem> {
+        val currentFile = database.mediaFileDao().findById(mediaFileId)
+            ?.takeIf { it.isAvailable } ?: return emptyList()
+        val files = database.mediaFileDao().getAvailable().associateBy { it.id }
+        val statuses = database.playbackStatusDao().getAll().associateBy { it.mediaFileId }
+        val currentEpisode = database.episodeDao().findByMediaFileId(mediaFileId)
+
+        if (currentEpisode != null) {
+            val show = database.tvShowDao().findById(currentEpisode.tvShowId)
+                ?: return emptyList()
+            val seasons = database.seasonDao().getForShow(show.id).associateBy { it.id }
+            return database.episodeDao().getForShow(show.id)
+                .asSequence()
+                .mapNotNull { episode ->
+                    val file = files[episode.mediaFileId] ?: return@mapNotNull null
+                    val seasonNumber = episode.seasonId?.let { seasons[it]?.seasonNumber }
+                    PlaybackQueueItem(
+                        mediaFile = file,
+                        title = show.title,
+                        seasonNumber = seasonNumber,
+                        subtitle = buildString {
+                            append("S")
+                            append((seasonNumber ?: 0).toString().padStart(2, '0'))
+                            append("E")
+                            append(episode.episodeNumber.toString().padStart(2, '0'))
+                            episode.title?.takeIf(String::isNotBlank)?.let {
+                                append(" · ")
+                                append(it)
+                            }
+                        },
+                        episode = episode,
+                        show = show,
+                        status = statuses[episode.mediaFileId],
+                    )
+                }
+                .sortedWith(
+                    compareBy(
+                        { it.episode?.seasonId?.let { id -> seasons[id]?.seasonNumber } ?: 0 },
+                        { it.episode?.episodeNumber ?: 0 },
+                    ),
+                )
+                .toList()
+        }
+
+        val currentMovie = database.movieDao().findByMediaFileId(mediaFileId)
+            ?: return listOf(
+                PlaybackQueueItem(
+                    mediaFile = currentFile,
+                    title = currentFile.displayName.substringBeforeLast('.'),
+                ),
+            )
+        return database.movieDao().getAll()
+            .asSequence()
+            .filter { it.mediaFileId == mediaFileId || files[it.mediaFileId]?.folderId == currentFile.folderId }
+            .mapNotNull { movie ->
+                val file = files[movie.mediaFileId] ?: return@mapNotNull null
+                PlaybackQueueItem(
+                    mediaFile = file,
+                    title = movie.title,
+                    subtitle = movie.year?.toString(),
+                    movie = movie,
+                    status = statuses[movie.mediaFileId],
+                )
+            }
+            .sortedBy { it.title.lowercase() }
+            .toList()
+            .ifEmpty {
+                listOf(
+                    PlaybackQueueItem(
+                        mediaFile = currentFile,
+                        title = currentMovie.title,
+                        subtitle = currentMovie.year?.toString(),
+                        movie = currentMovie,
+                        status = statuses[mediaFileId],
+                    ),
+                )
+            }
+    }
+
+    suspend fun episodeInfo(mediaFileId: Long): EpisodePlaybackInfo? {
+        val episode = database.episodeDao().findByMediaFileId(mediaFileId) ?: return null
+        val show = database.tvShowDao().findById(episode.tvShowId) ?: return null
+        val seasonNumber = episode.seasonId?.let { database.seasonDao().findById(it)?.seasonNumber }
+        return EpisodePlaybackInfo(
+            showTitle = show.title,
+            episodeTitle = episode.title,
+            seasonNumber = seasonNumber,
+            episodeNumber = episode.episodeNumber,
+        )
+    }
+
+    suspend fun mediaTitle(mediaFileId: Long): String? {
+        database.movieDao().findByMediaFileId(mediaFileId)?.title?.takeIf(String::isNotBlank)?.let {
+            return it
+        }
+
+        val episode = database.episodeDao().findByMediaFileId(mediaFileId)
+        if (episode != null) {
+            database.tvShowDao().findById(episode.tvShowId)?.title?.takeIf(String::isNotBlank)?.let {
+                return it
+            }
+        }
+        return database.mediaFileDao().findById(mediaFileId)
+            ?.displayName
+            ?.substringBeforeLast('.')
+            ?.takeIf(String::isNotBlank)
+    }
+
+    suspend fun mediaFile(mediaFileId: Long): MediaFile? =
+        database.mediaFileDao().findById(mediaFileId)
+
+    suspend fun saveProgress(mediaFileId: Long, positionMs: Long, durationMs: Long) {
+        val dao = database.playbackStatusDao()
+        val old = dao.findByMediaFileId(mediaFileId)
+        if (old?.isWatched == true) return
+        val status = WatchStatusRules.create(
+            WatchState.ACTIVE,
+            mediaFileId,
+            positionMs,
+            durationMs,
+            System.currentTimeMillis(),
+            old?.id ?: 0,
+        ) ?: return
+        dao.upsert(status)
+    }
+
+    suspend fun setState(
+        mediaFileId: Long,
+        state: WatchState,
+        positionMs: Long = 0,
+        durationMs: Long = 0,
+    ) {
+        val dao = database.playbackStatusDao()
+        if (state == WatchState.NONE) {
+            dao.deleteForMedia(mediaFileId)
+            return
+        }
+        val old = dao.findByMediaFileId(mediaFileId)
+        val status = WatchStatusRules.create(
+            state,
+            mediaFileId,
+            positionMs,
+            durationMs,
+            System.currentTimeMillis(),
+            old?.id ?: 0,
+        ) ?: return
+        dao.upsert(status)
+    }
+}

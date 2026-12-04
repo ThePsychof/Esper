@@ -1,0 +1,126 @@
+import java.net.URI
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.room)
+}
+
+val traktRedirectUri = providers.gradleProperty("traktRedirectUri").orElse("").get()
+val traktRedirect = runCatching { URI(traktRedirectUri) }
+    .getOrNull()
+    ?.takeIf { it.scheme.equals("https", ignoreCase = true) && !it.host.isNullOrBlank() }
+val escapedTraktRedirectUri = traktRedirectUri.replace("\\", "\\\\").replace("\"", "\\\"")
+val tmdbApiKey = providers.environmentVariable("TMDB_API_KEY")
+    .orElse(providers.gradleProperty("tmdbApiKey"))
+    .orElse("")
+    .get()
+val escapedTmdbApiKey = tmdbApiKey.replace("\\", "\\\\").replace("\"", "\\\"")
+val releaseKeystoreFile = providers.environmentVariable("KEYSTORE_FILE").orNull
+val releaseKeystorePassword = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("KEY_PASSWORD").orNull
+
+android {
+    namespace = "com.thepsychof.esper"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.thepsychof.esper"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "TMDB_API_KEY", "\"$escapedTmdbApiKey\"")
+        buildConfigField("String", "TRAKT_CLIENT_ID", "\"X9PyB3jXpCmcN2Ytksmp_J3QMZbLxFDzeRdqiCfJt-Y\"")
+        buildConfigField("String", "TRAKT_REDIRECT_URI", "\"$escapedTraktRedirectUri\"")
+        manifestPlaceholders["traktRedirectHost"] = traktRedirect?.host ?: "missing-trakt-callback.invalid"
+        manifestPlaceholders["traktRedirectPath"] = traktRedirect?.rawPath?.takeIf(String::isNotBlank)
+            ?: "/trakt/callback"
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    signingConfigs {
+        create("release") {
+            if (
+                !releaseKeystoreFile.isNullOrBlank() &&
+                !releaseKeystorePassword.isNullOrBlank() &&
+                !releaseKeyAlias.isNullOrBlank() &&
+                !releaseKeyPassword.isNullOrBlank()
+            ) {
+                storeFile = file(releaseKeystoreFile)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+}
+
+val validateReleaseSigning = tasks.register("validateReleaseSigning") {
+    doLast {
+        check(
+            !releaseKeystoreFile.isNullOrBlank() &&
+                !releaseKeystorePassword.isNullOrBlank() &&
+                !releaseKeyAlias.isNullOrBlank() &&
+                !releaseKeyPassword.isNullOrBlank(),
+        ) {
+            "Release signing requires KEYSTORE_FILE, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD."
+        }
+        check(file(requireNotNull(releaseKeystoreFile)).isFile) {
+            "The release keystore configured by KEYSTORE_FILE does not exist."
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name.endsWith("Release")) {
+        dependsOn(validateReleaseSigning)
+    }
+}
+
+room {
+    schemaDirectory("$projectDir/schemas")
+}
+
+dependencies {
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.documentfile)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.json)
+
+    debugImplementation(libs.androidx.compose.ui.tooling)
+}

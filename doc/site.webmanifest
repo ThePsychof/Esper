@@ -1,0 +1,22 @@
+{
+  "name": "Esper",
+  "short_name": "Esper",
+  "start_url": "./",
+  "scope": "./",
+  "display": "browser",
+  "background_color": "#08090f",
+  "theme_color": "#080b12",
+  "icons": [
+    {
+      "src": "../assets/brand/web/pwa-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "../assets/brand/web/pwa-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

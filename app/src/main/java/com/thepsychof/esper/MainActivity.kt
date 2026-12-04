@@ -1,0 +1,35 @@
+package com.thepsychof.esper
+
+import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.mutableStateOf
+import com.thepsychof.esper.ui.EsperApp
+import com.thepsychof.esper.ui.theme.EsperTheme
+
+class MainActivity : ComponentActivity() {
+    private val traktCallback = mutableStateOf<Uri?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        traktCallback.value = intent?.data
+        enableEdgeToEdge()
+        setContent {
+            EsperTheme {
+                EsperApp(
+                    traktAuthorizationCallback = traktCallback.value,
+                    onTraktCallbackHandled = { traktCallback.value = null },
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        traktCallback.value = intent.data
+    }
+}

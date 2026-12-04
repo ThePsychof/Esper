@@ -1,0 +1,573 @@
+package com.thepsychof.esper.ui
+
+import android.app.Application
+import android.net.Uri
+import android.os.SystemClock
+import androidx.media3.common.AudioAttributes
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
+import androidx.media3.exoplayer.ExoPlayer
+import com.thepsychof.esper.data.DatabaseProvider
+import com.thepsychof.esper.data.PlaybackQueueItem
+import com.thepsychof.esper.data.PlayerSettings
+import com.thepsychof.esper.data.PlayerSettingsRepository
+import com.thepsychof.esper.data.PlaybackRepository
+import com.thepsychof.esper.data.PlaybackStatus
+import com.thepsychof.esper.data.MediaFile
+import com.thepsychof.esper.data.EpisodePlaybackInfo
+import com.thepsychof.esper.data.WatchState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+
+data class PlayerUiState(
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val isPlaying: Boolean = false,
+    val isReady: Boolean = false,
+    val error: String? = null,
+    val status: PlaybackStatus? = null,
+    val previousEpisode: MediaFile? = null,
+    val nextEpisode: MediaFile? = null,
+    val playbackQueue: List<PlaybackQueueItem> = emptyList(),
+    val mediaFile: MediaFile? = null,
+    val mediaTitle: String? = null,
+    val episodeInfo: EpisodePlaybackInfo? = null,
+    val playbackSpeed: Float = 1f,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val videoPixelRatio: Float = 1f,
+    val subtitleText: String? = null,
+    val isEnded: Boolean = false,
+    val trackRevision: Int = 0,
+    val externalSubtitleDelaySupported: Boolean = false,
+    val isExternalSubtitleActive: Boolean = false,
+    val externalSubtitleError: String? = null,
+)
+
+data class TrackOption(
+    val label: String,
+    val details: String?,
+    val group: TrackGroup,
+    val trackIndex: Int,
+    val trackType: Int,
+    val supportsDelay: Boolean = false,
+)
+
+class PlayerViewModel(application: Application) : AndroidViewModel(application) {
+    private val repository = PlaybackRepository(DatabaseProvider.get(application))
+    private val playerSettingsRepository = PlayerSettingsRepository(application)
+    private val _playerSettings = MutableStateFlow(playerSettingsRepository.read())
+    val playerSettings: StateFlow<PlayerSettings> = _playerSettings.asStateFlow()
+    val player: ExoPlayer = ExoPlayer.Builder(application.applicationContext).build()
+    private val _state = MutableStateFlow(PlayerUiState())
+    val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+    private var mediaFileId: Long? = null
+    private var persistenceJob: Job? = null
+    private var initializedUri: String? = null
+    private var currentUri: String? = null
+    private data class ExternalSubtitle(
+        val sourceUri: Uri,
+        val mimeType: String,
+        val label: String,
+        val sourceFile: File,
+        val cues: List<TimedSubtitleCue>,
+        val supportsDelay: Boolean,
+    )
+
+    private val externalSubtitles = mutableListOf<ExternalSubtitle>()
+    private val subtitleCacheFiles = mutableListOf<File>()
+    private val _externalSubtitleText = MutableStateFlow<String?>(null)
+    val externalSubtitleText: StateFlow<String?> = _externalSubtitleText.asStateFlow()
+    private var selectedExternalSubtitle: ExternalSubtitle? = null
+    private var externalSubtitleUpdateJob: Job? = null
+
+    private val listener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) = refresh()
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            refresh()
+            if (playbackState == Player.STATE_ENDED) {
+                viewModelScope.launch {
+                    mediaFileId?.let {
+                        val duration = player.duration.takeIf { value -> value != C.TIME_UNSET }
+                            ?.coerceAtLeast(0) ?: 0
+                        repository.setState(it, WatchState.FINISHED, duration, duration)
+                        _state.value = _state.value.copy(status = repository.status(it))
+                    }
+                }
+            }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            refreshTrackState()
+        }
+
+        override fun onCues(cueGroup: CueGroup) {
+            if (selectedExternalSubtitle != null) return
+            val text = cueGroup.cues.mapNotNull { it.text?.toString() }
+                .filter(String::isNotBlank)
+                .joinToString("\n")
+                .takeIf(String::isNotBlank)
+            _state.value = _state.value.copy(subtitleText = text)
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            _state.value = _state.value.copy(
+                videoWidth = videoSize.width,
+                videoHeight = videoSize.height,
+            )
+        }
+
+        override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+            _state.value = _state.value.copy(playbackSpeed = playbackParameters.speed)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _state.value = _state.value.copy(
+                error = "This video could not be played by the available device decoders.",
+                isReady = false,
+            )
+        }
+    }
+
+    init {
+        player.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        player.setHandleAudioBecomingNoisy(true)
+        player.setPlaybackSpeed(_playerSettings.value.defaultSpeed)
+        player.addListener(listener)
+        persistenceJob = viewModelScope.launch {
+            var lastPersistedAt = SystemClock.elapsedRealtime()
+            while (true) {
+                delay(1_000)
+                refresh()
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastPersistedAt >= 5_000) {
+                    persistPosition()
+                    lastPersistedAt = now
+                }
+            }
+        }
+    }
+
+    fun open(uri: String, fileId: Long?) {
+        if (initializedUri == uri) return
+        initializedUri = uri
+        currentUri = uri
+        selectedExternalSubtitle = null
+        externalSubtitleUpdateJob?.cancel()
+        _externalSubtitleText.value = null
+        externalSubtitles.clear()
+        mediaFileId = fileId
+        _state.value = PlayerUiState(error = null)
+        viewModelScope.launch {
+            val saved = fileId?.let { repository.status(it) }
+            val previousEpisode = fileId?.let { repository.previousEpisode(it) }
+            val nextEpisode = fileId?.let { repository.nextEpisode(it) }
+            val playbackQueue = fileId?.let { repository.playbackQueue(it) }.orEmpty()
+            val mediaFile = fileId?.let { repository.mediaFile(it) }
+            val episodeInfo = fileId?.let { repository.episodeInfo(it) }
+            val mediaTitle = fileId?.let { repository.mediaTitle(it) }
+            _state.value = _state.value.copy(
+                status = saved,
+                previousEpisode = previousEpisode,
+                nextEpisode = nextEpisode,
+                playbackQueue = playbackQueue,
+                mediaFile = mediaFile,
+                mediaTitle = mediaTitle,
+                episodeInfo = episodeInfo,
+            )
+            player.setMediaItem(buildMediaItem(uri))
+            player.prepare()
+            player.setPlaybackSpeed(_playerSettings.value.defaultSpeed)
+            if (saved != null && !saved.isWatched && saved.positionMs > 0) {
+                player.seekTo(saved.positionMs)
+            }
+            player.playWhenReady = true
+            refresh()
+        }
+    }
+
+    fun togglePlayback() {
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        if (player.isPlaying) player.pause() else player.play()
+        refresh()
+    }
+
+    fun retry() {
+        val uri = currentUri ?: return
+        val position = player.currentPosition.coerceAtLeast(0).takeIf { it > 0 }
+            ?: _state.value.positionMs.coerceAtLeast(0)
+        val shouldResume = player.playWhenReady
+        _state.value = _state.value.copy(error = null, isReady = false)
+        player.setMediaItem(buildMediaItem(uri), position)
+        player.prepare()
+        player.playWhenReady = shouldResume || position == 0L
+    }
+
+    fun seekTo(positionMs: Long) {
+        val duration = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0)
+        val target = positionMs.coerceAtLeast(0).let { requested ->
+            duration?.let(requested::coerceAtMost) ?: requested
+        }
+        player.seekTo(target)
+        refresh()
+    }
+
+    fun setPlaybackSpeed(speed: Float) = player.setPlaybackSpeed(speed.coerceIn(0.25f, 2f))
+
+    fun addExternalSubtitle(uri: String, mimeType: String, label: String) {
+        val subtitleUri = Uri.parse(uri)
+        if (externalSubtitles.any { it.sourceUri == subtitleUri }) return
+        _state.value = _state.value.copy(externalSubtitleError = null)
+        viewModelScope.launch {
+            try {
+                val subtitle = withContext(Dispatchers.IO) {
+                    val extension = when (mimeType) {
+                        MimeTypes.APPLICATION_SUBRIP -> "srt"
+                        MimeTypes.TEXT_VTT -> "vtt"
+                        MimeTypes.TEXT_SSA -> "ass"
+                        MimeTypes.APPLICATION_TTML -> "ttml"
+                        else -> "txt"
+                    }
+                    val sourceFile = File(getApplication<Application>().cacheDir, "subtitle-${UUID.randomUUID()}.$extension")
+                    try {
+                        val input = getApplication<Application>().contentResolver.openInputStream(subtitleUri)
+                            ?: throw IOException("The selected subtitle file could not be opened.")
+                        input.use { stream ->
+                            sourceFile.outputStream().use { output ->
+                                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                                var totalBytes = 0L
+                                while (true) {
+                                    val read = stream.read(buffer)
+                                    if (read < 0) break
+                                    totalBytes += read
+                                    if (totalBytes > MAX_SUBTITLE_FILE_BYTES) {
+                                        throw IOException("Subtitle files larger than 10 MB are not supported.")
+                                    }
+                                    output.write(buffer, 0, read)
+                                }
+                            }
+                        }
+                        val shiftable = mimeType == MimeTypes.APPLICATION_SUBRIP || mimeType == MimeTypes.TEXT_VTT
+                        val cues = if (shiftable) {
+                            SubtitleTiming.parse(sourceFile.readText(Charsets.UTF_8))
+                        } else {
+                            emptyList()
+                        }
+                        ExternalSubtitle(
+                            sourceUri = subtitleUri,
+                            mimeType = mimeType,
+                            label = label,
+                            sourceFile = sourceFile,
+                            cues = cues,
+                            supportsDelay = shiftable && cues.isNotEmpty(),
+                        )
+                    } catch (error: IOException) {
+                        sourceFile.delete()
+                        throw error
+                    } catch (error: SecurityException) {
+                        sourceFile.delete()
+                        throw error
+                    }
+                }
+                externalSubtitles += subtitle
+                synchronized(subtitleCacheFiles) { subtitleCacheFiles += subtitle.sourceFile }
+                _state.value = _state.value.copy(externalSubtitleError = null)
+                currentUri?.let(::replaceCurrentMediaItem)
+                if (subtitle.supportsDelay && _playerSettings.value.subtitleDelayMs != 0) {
+                    activateExternalSubtitle(subtitle)
+                }
+            } catch (error: IOException) {
+                _state.value = _state.value.copy(
+                    externalSubtitleError = error.message ?: "The subtitle file could not be read.",
+                )
+            } catch (error: SecurityException) {
+                _state.value = _state.value.copy(
+                    externalSubtitleError = error.message ?: "Esper cannot access the selected subtitle file.",
+                )
+            }
+        }
+    }
+
+    fun setSubtitleDelay(delayMs: Int) {
+        val subtitle = selectedExternalSubtitle
+            ?: tracks(C.TRACK_TYPE_TEXT).firstOrNull(::isTrackSelected)
+                ?.takeIf { it.supportsDelay }
+                ?.let { selected -> externalSubtitles.firstOrNull { it.label == selected.label } }
+            ?: return
+        val newDelay = delayMs.coerceIn(-5_000, 5_000)
+        if (newDelay == _playerSettings.value.subtitleDelayMs) return
+        updatePlayerSettings { it.copy(subtitleDelayMs = newDelay) }
+        activateExternalSubtitle(subtitle)
+    }
+
+    fun updatePlayerSettings(update: (PlayerSettings) -> PlayerSettings) {
+        val current = _playerSettings.value
+        val updated = update(current)
+        playerSettingsRepository.save(updated)
+        _playerSettings.value = updated
+        if (updated.defaultSpeed != current.defaultSpeed) setPlaybackSpeed(updated.defaultSpeed)
+    }
+
+    fun selectTrack(option: TrackOption) {
+        if (option.trackType == C.TRACK_TYPE_TEXT) {
+            val external = externalSubtitles.firstOrNull {
+                it.supportsDelay && it.label == option.label
+            }
+            if (external != null) {
+                activateExternalSubtitle(external)
+                return
+            }
+            deactivateExternalSubtitle()
+        }
+        val parameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(option.trackType)
+            .setTrackTypeDisabled(option.trackType, false)
+            .setOverrideForType(
+                androidx.media3.common.TrackSelectionOverride(option.group, listOf(option.trackIndex)),
+            )
+        player.trackSelectionParameters = parameters.build()
+    }
+
+    fun disableTrackType(trackType: Int) {
+        if (trackType == C.TRACK_TYPE_TEXT) deactivateExternalSubtitle()
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(trackType)
+            .setTrackTypeDisabled(trackType, trackType == C.TRACK_TYPE_TEXT)
+            .build()
+    }
+
+    fun isTrackSelected(option: TrackOption): Boolean =
+        (option.trackType == C.TRACK_TYPE_TEXT &&
+            selectedExternalSubtitle?.let { it.supportsDelay && it.label == option.label } == true) ||
+            player.currentTracks.groups.any { group ->
+            group.mediaTrackGroup == option.group && group.isTrackSelected(option.trackIndex)
+        }
+
+    fun playbackInformation(): List<String> {
+        val groups = player.currentTracks.groups
+        val video = groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO }
+            ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
+        val audio = groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }
+            ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
+        return buildList {
+            if (video != null && video.width > 0 && video.height > 0) {
+                add("Video: ${video.width} × ${video.height}")
+                val ratio = video.width.toFloat() * video.pixelWidthHeightRatio / video.height
+                if (ratio.isFinite() && ratio > 0f) add("Aspect ratio: ${"%.2f".format(ratio)}:1")
+            }
+            video?.frameRate?.takeIf { it > 0f }?.let { add("Frame rate: ${"%.2f".format(it)} fps") }
+            video?.let { format ->
+                (format.codecs ?: format.sampleMimeType)?.takeIf(String::isNotBlank)?.let {
+                    add("Video codec: $it")
+                }
+            }
+            audio?.language?.takeIf { it.isNotBlank() && it != "und" }?.let { add("Audio language: $it") }
+            audio?.let { format ->
+                (format.codecs ?: format.sampleMimeType)?.takeIf(String::isNotBlank)?.let {
+                    add("Audio codec: $it")
+                }
+                format.channelCount.takeIf { it > 0 }?.let { add("Audio channels: $it") }
+            }
+            _state.value.mediaFile?.let { file ->
+                add("File: ${file.displayName}")
+                if (file.sizeBytes > 0) add("File size: ${formatFileSize(file.sizeBytes)}")
+            }
+            add("Playback position: ${formatDuration(player.currentPosition)}")
+            add("Playback speed: ${player.playbackParameters.speed}×")
+            add("Duration: ${formatDuration(player.duration)}")
+        }
+    }
+
+    fun tracks(trackType: Int): List<TrackOption> =
+        player.currentTracks.groups.flatMap { group ->
+            if (group.type != trackType) return@flatMap emptyList()
+            (0 until group.length).filter { group.isTrackSupported(it) }.map { index ->
+                val format = group.getTrackFormat(index)
+                val display = format.label?.takeIf { it.isNotBlank() }
+                    ?: format.language?.takeIf { it.isNotBlank() }
+                    ?: "Track ${index + 1}"
+                val details = buildList {
+                    format.language?.takeIf { it.isNotBlank() && it != "und" && it != display }?.let(::add)
+                    (format.codecs ?: format.sampleMimeType)?.takeIf(String::isNotBlank)?.let(::add)
+                    format.channelCount.takeIf { trackType == C.TRACK_TYPE_AUDIO && it > 0 }
+                        ?.let { add("$it channels") }
+                }.joinToString(" · ").takeIf(String::isNotBlank)
+                val external = if (trackType == C.TRACK_TYPE_TEXT) {
+                    externalSubtitles.firstOrNull { it.label == display }
+                } else {
+                    null
+                }
+                TrackOption(
+                    label = display,
+                    details = details,
+                    group = group.mediaTrackGroup,
+                    trackIndex = index,
+                    trackType = trackType,
+                    supportsDelay = external?.supportsDelay == true,
+                )
+            }
+        }
+
+    fun setManualStatus(state: WatchState) = viewModelScope.launch {
+        val id = mediaFileId ?: return@launch
+        val duration = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0
+        repository.setState(id, state, player.currentPosition, duration)
+        _state.value = _state.value.copy(status = repository.status(id))
+    }
+
+    fun persistPosition(onPersisted: (() -> Unit)? = null) {
+        val id = mediaFileId
+        if (id == null) {
+            onPersisted?.invoke()
+            return
+        }
+        val position = player.currentPosition.coerceAtLeast(0)
+        val duration = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0
+        viewModelScope.launch {
+            repository.saveProgress(id, position, duration)
+            _state.value = _state.value.copy(status = repository.status(id))
+            onPersisted?.invoke()
+        }
+    }
+
+    private fun refresh() {
+        val duration = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0
+        _state.value = _state.value.copy(
+            positionMs = player.currentPosition.coerceAtLeast(0),
+            durationMs = duration,
+            isPlaying = player.isPlaying,
+            isReady = player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED,
+            playbackSpeed = player.playbackParameters.speed,
+            videoWidth = player.videoSize.width,
+            videoHeight = player.videoSize.height,
+            videoPixelRatio = player.videoSize.pixelWidthHeightRatio,
+            isEnded = player.playbackState == Player.STATE_ENDED,
+        )
+    }
+
+    private fun refreshTrackState() {
+        val selectedSubtitle = tracks(C.TRACK_TYPE_TEXT).firstOrNull(::isTrackSelected)
+        _state.value = _state.value.copy(
+            trackRevision = _state.value.trackRevision + 1,
+            externalSubtitleDelaySupported =
+                selectedExternalSubtitle?.supportsDelay == true || selectedSubtitle?.supportsDelay == true,
+            isExternalSubtitleActive = selectedExternalSubtitle != null,
+        )
+    }
+
+    private fun buildMediaItem(uri: String): MediaItem =
+        MediaItem.Builder()
+            .setUri(uri)
+            .setSubtitleConfigurations(
+                externalSubtitles.map { subtitle ->
+                    MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(subtitle.sourceFile))
+                        .setMimeType(subtitle.mimeType)
+                        .setLanguage("und")
+                        .setLabel(subtitle.label)
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build()
+                },
+            )
+            .build()
+
+    private fun replaceCurrentMediaItem(uri: String) {
+        val position = player.currentPosition.coerceAtLeast(0)
+        val shouldResume = player.playWhenReady
+        player.setMediaItem(buildMediaItem(uri), position)
+        player.prepare()
+        player.playWhenReady = shouldResume
+    }
+
+    private fun activateExternalSubtitle(subtitle: ExternalSubtitle) {
+        selectedExternalSubtitle = subtitle
+        externalSubtitleUpdateJob?.cancel()
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .build()
+        _state.value = _state.value.copy(
+            subtitleText = null,
+            externalSubtitleDelaySupported = subtitle.supportsDelay,
+            isExternalSubtitleActive = true,
+            trackRevision = _state.value.trackRevision + 1,
+        )
+        updateExternalSubtitleText()
+        externalSubtitleUpdateJob = viewModelScope.launch {
+            while (selectedExternalSubtitle === subtitle) {
+                delay(50)
+                updateExternalSubtitleText()
+            }
+        }
+    }
+
+    private fun deactivateExternalSubtitle() {
+        selectedExternalSubtitle = null
+        externalSubtitleUpdateJob?.cancel()
+        externalSubtitleUpdateJob = null
+        _externalSubtitleText.value = null
+        _state.value = _state.value.copy(
+            subtitleText = null,
+            externalSubtitleDelaySupported = false,
+            isExternalSubtitleActive = false,
+            trackRevision = _state.value.trackRevision + 1,
+        )
+    }
+
+    private fun updateExternalSubtitleText() {
+        val subtitle = selectedExternalSubtitle ?: return
+        val text = SubtitleTiming.textAt(
+            cues = subtitle.cues,
+            positionMs = player.currentPosition.coerceAtLeast(0),
+            offsetMs = _playerSettings.value.subtitleDelayMs,
+        )
+        if (_externalSubtitleText.value != text) _externalSubtitleText.value = text
+    }
+
+    private fun formatDuration(durationMs: Long): String {
+        if (durationMs == C.TIME_UNSET || durationMs <= 0) return "Unknown"
+        val totalSeconds = durationMs / 1_000
+        return "%d:%02d:%02d".format(totalSeconds / 3_600, (totalSeconds % 3_600) / 60, totalSeconds % 60)
+    }
+
+    private fun formatFileSize(sizeBytes: Long): String =
+        when {
+            sizeBytes >= 1_000_000_000 -> "%.2f GB".format(sizeBytes / 1_000_000_000.0)
+            sizeBytes >= 1_000_000 -> "%.1f MB".format(sizeBytes / 1_000_000.0)
+            sizeBytes >= 1_000 -> "%.1f KB".format(sizeBytes / 1_000.0)
+            else -> "$sizeBytes B"
+        }
+
+    override fun onCleared() {
+        persistenceJob?.cancel()
+        externalSubtitleUpdateJob?.cancel()
+        player.removeListener(listener)
+        player.release()
+        synchronized(subtitleCacheFiles) {
+            subtitleCacheFiles.distinct().forEach(File::delete)
+            subtitleCacheFiles.clear()
+        }
+        super.onCleared()
+    }
+
+    private companion object {
+        const val MAX_SUBTITLE_FILE_BYTES = 10L * 1024 * 1024
+    }
+}

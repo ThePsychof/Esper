@@ -1,0 +1,252 @@
+package com.thepsychof.esper.data
+
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
+import java.security.MessageDigest
+import java.security.SecureRandom
+import android.util.Base64
+
+data class TraktOAuthTokens(
+    val accessToken: String,
+    val refreshToken: String,
+    val expiresAt: Long,
+)
+
+data class TraktAccount(
+    val username: String,
+    val accountId: String,
+)
+
+class TraktOAuthException(
+    message: String,
+    val requiresReauthentication: Boolean = false,
+) : IllegalStateException(message)
+
+class TraktOAuth(
+    private val settings: IntegrationSettingsRepository,
+    private val clientId: String,
+    private val redirectUri: String,
+) {
+    val isRedirectConfigured: Boolean
+        get() = runCatching { URI(redirectUri) }.getOrNull()?.let { uri ->
+            uri.scheme.equals("https", ignoreCase = true) &&
+                !uri.host.isNullOrBlank() &&
+                uri.rawPath?.isNotBlank() == true &&
+                uri.rawQuery == null &&
+                uri.rawFragment == null &&
+                uri.rawUserInfo == null
+        } == true
+
+    suspend fun authorizationUri(): Uri {
+        require(isRedirectConfigured) { "A verified HTTPS Trakt callback is not configured for this build." }
+        require(clientId.isNotBlank()) { "The Trakt application ID is not configured for this build." }
+
+        val verifier = randomString(64)
+        val state = randomString(32)
+        val challenge = Base64.encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
+            Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+        )
+        settings.setSecret(
+            IntegrationSettingsRepository.TRAKT_PENDING_AUTH,
+            JSONObject().put("verifier", verifier).put("state", state).toString(),
+        )
+        return Uri.parse(AUTHORIZE_URL).buildUpon()
+            .appendQueryParameter("response_type", "code")
+            .appendQueryParameter("client_id", clientId)
+            .appendQueryParameter("redirect_uri", redirectUri)
+            .appendQueryParameter("state", state)
+            .appendQueryParameter("code_challenge", challenge)
+            .appendQueryParameter("code_challenge_method", "S256")
+            .build()
+    }
+
+    suspend fun completeAuthorization(callback: Uri): TraktAccount {
+        require(isRedirectConfigured) { "A verified HTTPS Trakt callback is not configured for this build." }
+        require(callback.toString().substringBefore('?').substringBefore('#') == redirectUri) {
+            "Trakt returned to an unexpected callback URL."
+        }
+        val pending = settings.getSecret(IntegrationSettingsRepository.TRAKT_PENDING_AUTH)
+            ?: throw TraktOAuthException("This Trakt sign-in request expired. Start again.")
+        val expected = JSONObject(pending)
+        val receivedState = callback.getQueryParameter("state").orEmpty()
+        if (!MessageDigest.isEqual(
+                expected.getString("state").toByteArray(Charsets.UTF_8),
+                receivedState.toByteArray(Charsets.UTF_8),
+            )
+        ) {
+            throw TraktOAuthException("Trakt sign-in could not be verified. Start again.")
+        }
+
+        try {
+            callback.getQueryParameter("error")?.let {
+                throw TraktOAuthException(
+                    if (it == "access_denied") "Trakt access was not approved."
+                    else "Trakt sign-in was not completed.",
+                )
+            }
+            val code = callback.getQueryParameter("code")
+                ?.takeIf(String::isNotBlank)
+                ?: throw TraktOAuthException("Trakt did not return an authorization code.")
+            val tokens = exchange(
+                JSONObject()
+                    .put("code", code)
+                    .put("client_id", clientId)
+                    .put("redirect_uri", redirectUri)
+                    .put("grant_type", "authorization_code")
+                    .put("code_verifier", expected.getString("verifier")),
+            )
+            val account = loadAccount(tokens.accessToken)
+                ?: throw TraktOAuthException("Trakt did not return a usable account identity.")
+            settings.saveTraktConnection(
+                tokens.accessToken,
+                tokens.refreshToken,
+                tokens.expiresAt,
+                account.username,
+                account.accountId,
+            )
+            return account
+        } finally {
+            settings.setSecret(IntegrationSettingsRepository.TRAKT_PENDING_AUTH, "")
+        }
+    }
+
+    suspend fun validAccessToken(forceRefresh: Boolean = false): String? {
+        val accessToken = settings.getSecret(IntegrationSettingsRepository.TRAKT_ACCESS_TOKEN)
+        val expiry = settings.traktTokenExpiry() ?: 0L
+        if (!forceRefresh && !accessToken.isNullOrBlank() &&
+            expiry > System.currentTimeMillis() + TOKEN_EXPIRY_SKEW_MS
+        ) {
+            return accessToken
+        }
+
+        val refreshToken = settings.getSecret(IntegrationSettingsRepository.TRAKT_REFRESH_TOKEN)
+        if (refreshToken.isNullOrBlank()) {
+            settings.clearTraktCredentials()
+            return null
+        }
+        if (!isRedirectConfigured) {
+            throw TraktOAuthException("Set up the verified HTTPS Trakt callback before refreshing this connection.")
+        }
+        return try {
+            val tokens = exchange(
+                JSONObject()
+                    .put("client_id", clientId)
+                    .put("redirect_uri", redirectUri)
+                    .put("refresh_token", refreshToken)
+                    .put("grant_type", "refresh_token"),
+            )
+            saveTokens(tokens)
+            tokens.accessToken
+        } catch (error: TraktOAuthException) {
+            if (error.requiresReauthentication) settings.clearTraktCredentials()
+            throw error
+        }
+    }
+
+    suspend fun disconnect() = settings.clearTraktCredentials()
+
+    suspend fun account(accessToken: String): TraktAccount? = loadAccount(accessToken)
+
+    private suspend fun saveTokens(tokens: TraktOAuthTokens) {
+        settings.saveTraktTokens(tokens.accessToken, tokens.refreshToken, tokens.expiresAt)
+    }
+
+    private suspend fun exchange(payload: JSONObject): TraktOAuthTokens =
+        withContext(Dispatchers.IO) {
+            val connection = URL(TOKEN_URL).openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 20_000
+                connection.instanceFollowRedirects = false
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(payload.toString()) }
+
+                val status = connection.responseCode
+                val responseText = if (status in 200..299) {
+                    connection.inputStream.bufferedReader().use { it.readText() }
+                } else {
+                    connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                }
+                if (status !in 200..299) {
+                    val error = runCatching { JSONObject(responseText).optString("error") }.getOrNull()
+                    throw TraktOAuthException(
+                        if (error == "invalid_grant") {
+                            "Trakt sign-in expired. Connect your account again."
+                        } else {
+                            "Trakt authentication failed (HTTP $status)."
+                        },
+                        requiresReauthentication = error == "invalid_grant",
+                    )
+                }
+
+                val token = JSONObject(responseText)
+                val accessToken = token.optString("access_token")
+                val refreshToken = token.optString("refresh_token")
+                if (accessToken.isBlank() || refreshToken.isBlank()) {
+                    throw TraktOAuthException("Trakt returned an incomplete authentication response.")
+                }
+                val createdAt = token.optLong("created_at", System.currentTimeMillis() / 1_000)
+                val expiresIn = token.optLong("expires_in", 0L)
+                if (expiresIn <= 0L) throw TraktOAuthException("Trakt returned an invalid token expiry.")
+                TraktOAuthTokens(
+                    accessToken = accessToken,
+                    refreshToken = refreshToken,
+                    expiresAt = (createdAt + expiresIn) * 1_000,
+                )
+            } finally {
+                connection.disconnect()
+            }
+        }
+
+    private suspend fun loadAccount(accessToken: String): TraktAccount? =
+        withContext(Dispatchers.IO) {
+            val connection = URL(ACCOUNT_URL).openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 20_000
+                connection.instanceFollowRedirects = false
+                connection.requestMethod = "GET"
+                connection.setRequestProperty("trakt-api-version", "2")
+                connection.setRequestProperty("trakt-api-key", clientId)
+                connection.setRequestProperty("Authorization", "Bearer $accessToken")
+                val status = connection.responseCode
+                if (status !in 200..299) {
+                    throw TraktOAuthException("Could not retrieve the Trakt account name (HTTP $status).")
+                }
+                val user = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                    .optJSONObject("user")
+                    ?: return@withContext null
+                val username = user.optString("username").takeIf(String::isNotBlank)
+                    ?: return@withContext null
+                val accountId = user.optJSONObject("ids")?.optString("uuid")?.takeIf(String::isNotBlank)
+                    ?: return@withContext null
+                TraktAccount(username, accountId)
+            } finally {
+                connection.disconnect()
+            }
+        }
+
+    private fun randomString(length: Int): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+        val random = ByteArray(length)
+        SecureRandom().nextBytes(random)
+        return buildString(length) {
+            random.forEach { append(alphabet[(it.toInt() and 0xff) % alphabet.length]) }
+        }
+    }
+
+    companion object {
+        private const val AUTHORIZE_URL = "https://auth.trakt.tv/oauth/authorize"
+        private const val TOKEN_URL = "https://auth.trakt.tv/oauth/token"
+        private const val ACCOUNT_URL = "https://api.trakt.tv/users/settings"
+        private const val TOKEN_EXPIRY_SKEW_MS = 60_000L
+    }
+}
