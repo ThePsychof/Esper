@@ -3,6 +3,7 @@ package com.thepsychof.esper.data
 import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import java.util.Locale
 import java.util.UUID
 
 data class BrowseEntry(
@@ -81,7 +82,7 @@ class BrowseRepository(private val database: EsperDatabase) {
                 MediaKind.TV_EPISODE -> {
                     val title = parsed.title.orEmpty()
                     val showId = shows.upsert(
-                        TvShow(title = title, normalizedTitle = title.trim().lowercase()),
+                        TvShow(title = title, normalizedTitle = title.trim().lowercase(Locale.ROOT)),
                     )
                     val seasonNumber = parsed.season ?: return@forEach
                     val seasonId = seasons.upsert(Season(tvShowId = showId, seasonNumber = seasonNumber))

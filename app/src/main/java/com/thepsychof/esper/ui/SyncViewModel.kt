@@ -175,10 +175,20 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
             val intent = Intent(Intent.ACTION_VIEW, authorizationUri)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             getApplication<Application>().startActivity(intent)
+            // The browser is now open. Leave _connecting = true so the button
+            // shows "Waiting for Trakt" until the callback arrives or the user
+            // explicitly cancels by calling resetConnecting().
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             _error.value = error.message ?: "Could not open Trakt authentication."
+            _connecting.value = false
+        }
+    }
+
+    /** Call when the user returns to the Sync screen without completing OAuth. */
+    fun resetConnecting() {
+        if (_connecting.value && !callbackMutex.isLocked) {
             _connecting.value = false
         }
     }

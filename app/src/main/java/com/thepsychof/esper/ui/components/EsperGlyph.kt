@@ -19,6 +19,7 @@ enum class EsperGlyph {
     LIBRARY,
     SETTINGS,
     MENU,
+    DOWNLOAD,
     SYNC,
     REFRESH,
     ADD,
@@ -112,6 +113,14 @@ fun EsperIcon(
                 line(0.18f, 0.27f, 0.82f, 0.27f)
                 line(0.18f, 0.5f, 0.82f, 0.5f)
                 line(0.18f, 0.73f, 0.82f, 0.73f)
+            }
+            EsperGlyph.DOWNLOAD -> {
+                line(0.5f, 0.14f, 0.5f, 0.62f)
+                line(0.5f, 0.62f, 0.28f, 0.4f)
+                line(0.5f, 0.62f, 0.72f, 0.4f)
+                line(0.2f, 0.72f, 0.2f, 0.84f)
+                line(0.2f, 0.84f, 0.8f, 0.84f)
+                line(0.8f, 0.84f, 0.8f, 0.72f)
             }
             EsperGlyph.SYNC -> {
                 line(0.75f, 0.3f, 0.64f, 0.18f)

@@ -33,13 +33,28 @@ object LetterboxdDiaryExport {
 
 class DiaryExportRepository(private val database: EsperDatabase) {
     suspend fun csv(): String {
-        val statuses = database.playbackStatusDao().getAll().filter { it.isWatched }
-            .associateBy { it.mediaFileId }
+        // WatchEvent is the canonical record. Use its most recent timestamp per file.
+        val watchEventTimestampByFile: Map<Long, Long> =
+            database.watchEventDao().getAll()
+                .groupBy { it.mediaFileId }
+                .mapValues { (_, events) ->
+                    events.maxOf { it.watchedAtUtcMs ?: it.createdAt }
+                }
+
+        // Fallback: PlaybackStatus for files that pre-date the WatchEvent table
+        // (migration 6->7) or whose events were manually cleared.
+        val statusFallbackByFile: Map<Long, Long> =
+            database.playbackStatusDao().getAll()
+                .filter { it.isWatched }
+                .associate { it.mediaFileId to it.updatedAt }
+
         val available = database.mediaFileDao().getAvailable().associateBy { it.id }
         val entries = database.movieDao().getAll().mapNotNull { movie ->
-            val status = statuses[movie.mediaFileId] ?: return@mapNotNull null
             if (movie.mediaFileId !in available) return@mapNotNull null
-            DiaryExportEntry(movie.title, movie.year, status.updatedAt)
+            val watchedAt = watchEventTimestampByFile[movie.mediaFileId]
+                ?: statusFallbackByFile[movie.mediaFileId]
+                ?: return@mapNotNull null
+            DiaryExportEntry(movie.title, movie.year, watchedAt)
         }.sortedBy { it.watchedAt }
         return LetterboxdDiaryExport.toCsv(entries)
     }

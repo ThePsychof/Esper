@@ -270,36 +270,30 @@ fun MediaDetailsScreen(
                 .forEach { (seasonNumber, episodes) ->
                     val seasonId = episodes.firstNotNullOfOrNull { it.season?.id }
                     item(key = "season-header-$seasonNumber") {
-                        Row(
-                            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth()
-                                    .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    buildString {
-                                        append(if (seasonNumber == null) "Season unknown" else "Season $seasonNumber")
-                                        append(" · ")
-                                        append(episodes.size)
-                                        append(if (episodes.size == 1) " episode" else " episodes")
+                            Text(
+                                buildString {
+                                    append(if (seasonNumber == null) "Season unknown" else "Season $seasonNumber")
+                                    append(" · ")
+                                    append(episodes.size)
+                                    append(if (episodes.size == 1) " episode" else " episodes")
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (seasonId != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.setSeasonStatus(seasonId, WatchState.FINISHED)
                                     },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (seasonId != null) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            viewModel.setSeasonStatus(seasonId, WatchState.FINISHED)
-                                        },
-                                    ) {
-                                        Text("Mark watched")
-                                    }
+                                ) {
+                                    Text("Mark watched")
                                 }
                             }
                         }

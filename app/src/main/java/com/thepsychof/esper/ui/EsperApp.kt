@@ -22,6 +22,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -44,6 +45,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.text.font.FontWeight
 import com.thepsychof.esper.R
@@ -83,6 +86,8 @@ fun EsperApp(
     val navController = rememberNavController()
     val appRefreshViewModel: AppRefreshViewModel = viewModel()
     val refreshState by appRefreshViewModel.state.collectAsStateWithLifecycle()
+    val updateViewModel: UpdateViewModel = viewModel()
+    val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val backStackEntry = navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry.value?.destination
@@ -94,13 +99,24 @@ fun EsperApp(
         (refreshState.error ?: refreshState.message)?.let { snackbarHostState.showSnackbar(it) }
     }
 
+    LaunchedEffect(updateState.error) {
+        updateState.error?.let {
+            snackbarHostState.showSnackbar(it)
+            updateViewModel.consumeError()
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        updateViewModel.checkForUpdates()
+    }
+
     fun openRootDestination(route: String) {
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
-                saveState = false
+                saveState = true
             }
             launchSingleTop = true
-            restoreState = false
+            restoreState = true
         }
     }
 
@@ -140,6 +156,8 @@ fun EsperApp(
                     },
                     isRefreshing = refreshState.running,
                     refreshStage = refreshState.stage,
+                    updateState = updateState,
+                    onUpdateClick = updateViewModel::onUpdateClick,
                 )
             }
         },
@@ -294,6 +312,8 @@ private fun MainTopBar(
     onOpenSync: () -> Unit,
     isRefreshing: Boolean,
     refreshStage: String?,
+    updateState: UpdateUiState,
+    onUpdateClick: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Surface(color = EsperColors.Background, contentColor = EsperColors.Text) {
@@ -324,6 +344,41 @@ private fun MainTopBar(
                     letterSpacing = 2.sp,
                 )
                 Spacer(Modifier.weight(1f))
+                if (updateState.stage in setOf(
+                        UpdateStage.AVAILABLE,
+                        UpdateStage.DOWNLOADING,
+                        UpdateStage.DOWNLOAD_FAILED,
+                        UpdateStage.READY,
+                    )
+                ) {
+                    IconButton(
+                        onClick = onUpdateClick,
+                        enabled = updateState.stage != UpdateStage.DOWNLOADING,
+                    ) {
+                        if (updateState.stage == UpdateStage.DOWNLOADING) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = EsperColors.Violet,
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            EsperIcon(
+                                EsperGlyph.DOWNLOAD,
+                                when (updateState.stage) {
+                                    UpdateStage.READY -> "Install update"
+                                    UpdateStage.DOWNLOAD_FAILED -> "Retry update download"
+                                    else -> "Download update"
+                                },
+                                Modifier.size(24.dp),
+                                when (updateState.stage) {
+                                    UpdateStage.READY -> EsperColors.Cyan
+                                    UpdateStage.DOWNLOAD_FAILED -> EsperColors.Error
+                                    else -> EsperColors.Muted
+                                },
+                            )
+                        }
+                    }
+                }
                 Box {
                     IconButton(onClick = { expanded = true }) {
                         EsperIcon(EsperGlyph.MENU, "Open navigation menu", Modifier.size(24.dp), EsperColors.Cyan)

@@ -35,6 +35,31 @@ val releaseKeystoreFile = providers.environmentVariable("KEYSTORE_FILE").orNull
 val releaseKeystorePassword = providers.environmentVariable("KEYSTORE_PASSWORD").orNull
 val releaseKeyAlias = providers.environmentVariable("KEY_ALIAS").orNull
 val releaseKeyPassword = providers.environmentVariable("KEY_PASSWORD").orNull
+val releaseTag = providers.environmentVariable("GITHUB_REF_NAME").orNull
+val taggedVersion = if (releaseTag?.startsWith("v") == true) {
+    val match = Regex(
+        """^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$""",
+    )
+        .matchEntire(releaseTag)
+        ?: throw GradleException("Release tags must use the vMAJOR.MINOR.PATCH format.")
+    val versionParts = (1..3).map {
+        match.groupValues[it].toIntOrNull()
+            ?: throw GradleException("Release version components must fit in an integer.")
+    }
+    if (versionParts.any { it > 999 }) {
+        throw GradleException("Release version components must be between 0 and 999.")
+    }
+    val baseVersionCode = versionParts[0] * 1_000_000 + versionParts[1] * 1_000 + versionParts[2]
+    val versionCode = baseVersionCode * 2 - if (match.groupValues[4].isEmpty()) 0 else 1
+    if (versionCode <= 0) throw GradleException("Release version codes must be positive.")
+    Pair(
+        "${versionParts[0]}.${versionParts[1]}.${versionParts[2]}" +
+            match.groupValues[4].takeIf(String::isNotEmpty)?.let { "-$it" }.orEmpty(),
+        versionCode,
+    )
+} else {
+    "0.1.0" to 1
+}
 
 android {
     namespace = "com.thepsychof.esper"
@@ -44,8 +69,8 @@ android {
         applicationId = "com.thepsychof.esper"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = taggedVersion.second
+        versionName = taggedVersion.first
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TMDB_API_KEY", "\"$escapedTmdbApiKey\"")
@@ -132,6 +157,8 @@ dependencies {
 
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.documentfile)
+    implementation(libs.androidx.work.runtime)
+    implementation(libs.androidx.core)
 
     testImplementation(libs.junit)
     testImplementation(libs.json)

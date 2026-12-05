@@ -195,7 +195,7 @@ internal object NeonTitleCardRenderer {
     }
 
     private fun cacheKey(request: ArtworkRequest): String {
-        val value = "$DESIGN_VERSION\u0000${request.layout}\u0000${request.title.trim()}\u0000${request.episodeNumber ?: ""}"
+        val value = "$DESIGN_VERSION\u0000${request.layout}\u0000${request.title.trim()}\u0000${request.episodeNumber ?: ""}\u0000${request.mediaFileId ?: ""}"
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { byte -> "%02x".format(byte) }
     }

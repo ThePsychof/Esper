@@ -235,7 +235,7 @@ class PlaybackRepository(private val database: EsperDatabase) {
         }
     }
 
-    suspend fun recordPlaybackCompletion(mediaFileId: Long, durationMs: Long) {
+    suspend fun recordPlaybackCompletion(mediaFileId: Long, durationMs: Long, sessionId: String) {
         val now = System.currentTimeMillis()
         val statusDao = database.playbackStatusDao()
         database.withTransaction {
@@ -252,7 +252,7 @@ class PlaybackRepository(private val database: EsperDatabase) {
             if (completedStatus != null) statusDao.upsert(completedStatus)
             database.watchEventDao().upsert(
                 WatchEvent(
-                    eventId = UUID.randomUUID().toString(),
+                    eventId = sessionId,
                     mediaFileId = mediaFileId,
                     watchedAtUtcMs = now,
                     createdAt = now,

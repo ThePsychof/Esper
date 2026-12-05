@@ -85,6 +85,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var initializedUri: String? = null
     private var currentUri: String? = null
     private var completionRecordedForCurrentMedia = false
+    private var playbackSessionId: String = java.util.UUID.randomUUID().toString()
     private data class ExternalSubtitle(
         val sourceUri: Uri,
         val mimeType: String,
@@ -107,11 +108,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             refresh()
             if (playbackState == Player.STATE_ENDED && !completionRecordedForCurrentMedia) {
                 completionRecordedForCurrentMedia = true
+                val sessionId = playbackSessionId
                 viewModelScope.launch {
+
                     mediaFileId?.let {
                         val duration = player.duration.takeIf { value -> value != C.TIME_UNSET }
                             ?.coerceAtLeast(0) ?: 0
-                        repository.recordPlaybackCompletion(it, duration)
+                        repository.recordPlaybackCompletion(it, duration, sessionId)
                         _state.value = _state.value.copy(status = repository.status(it))
                     }
                 }
@@ -179,6 +182,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         externalSubtitles.clear()
         mediaFileId = fileId
         completionRecordedForCurrentMedia = false
+        playbackSessionId = java.util.UUID.randomUUID().toString()
         _state.value = PlayerUiState(
             error = null,
             subtitleDelayMs = playerSettingsRepository.readSubtitleDelayForTitle(fileId, uri),
@@ -215,6 +219,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun togglePlayback() {
         if (player.playbackState == Player.STATE_ENDED) {
             completionRecordedForCurrentMedia = false
+            playbackSessionId = java.util.UUID.randomUUID().toString()
             player.seekTo(0)
         }
         if (player.isPlaying) player.pause() else player.play()
