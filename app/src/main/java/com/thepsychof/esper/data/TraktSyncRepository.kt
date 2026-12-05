@@ -1,23 +1,35 @@
 package com.thepsychof.esper.data
 
+import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 
-enum class TraktMovieSyncState {
+enum class TraktEventSyncState {
     PENDING,
     SYNCED,
     FAILED,
     NEEDS_IDENTIFICATION,
+    NEEDS_TIMESTAMP;
+
+    val canSelectForSync: Boolean
+        get() = this == PENDING || this == SYNCED || this == FAILED
 }
 
+typealias TraktMovieSyncState = TraktEventSyncState
+
 object TraktMovieSyncRules {
-    fun state(record: SyncRecord?, hasIdentifier: Boolean): TraktMovieSyncState {
-        if (record?.state == "succeeded") return TraktMovieSyncState.SYNCED
-        if (!hasIdentifier) return TraktMovieSyncState.NEEDS_IDENTIFICATION
+    fun state(
+        record: SyncRecord?,
+        hasIdentifier: Boolean,
+        hasTimestamp: Boolean = true,
+    ): TraktEventSyncState {
+        if (!hasTimestamp) return TraktEventSyncState.NEEDS_TIMESTAMP
+        if (!hasIdentifier) return TraktEventSyncState.NEEDS_IDENTIFICATION
+        if (record?.state == "succeeded") return TraktEventSyncState.SYNCED
         return if (record?.state == "failed") {
-            TraktMovieSyncState.FAILED
+            TraktEventSyncState.FAILED
         } else {
-            TraktMovieSyncState.PENDING
+            TraktEventSyncState.PENDING
         }
     }
 }
@@ -27,58 +39,117 @@ object TraktMovieCompletionRules {
         status?.takeIf { it.isWatched && it.updatedAt in 1..now }?.updatedAt
 }
 
-data class TraktMovieSyncItem(
-    val movie: Movie,
-    val watchedAt: Long,
-    val state: TraktMovieSyncState,
+data class TraktWatchEventItem(
+    val event: WatchEvent,
+    val title: String,
+    val subtitle: String?,
+    val movie: Movie?,
+    val episode: Episode?,
+    val show: TvShow?,
+    val state: TraktEventSyncState,
 )
 
 data class TraktSyncOverview(
-    val movies: List<TraktMovieSyncItem>,
+    val events: List<TraktWatchEventItem>,
     val lastSyncAt: Long?,
 ) {
-    val syncedCount: Int get() = movies.count { it.state == TraktMovieSyncState.SYNCED }
-    val pendingCount: Int get() = movies.count { it.state == TraktMovieSyncState.PENDING }
-    val failedCount: Int get() = movies.count { it.state == TraktMovieSyncState.FAILED }
+    val syncedCount: Int get() = events.count { it.state == TraktEventSyncState.SYNCED }
+    val pendingCount: Int get() = events.count { it.state == TraktEventSyncState.PENDING }
+    val failedCount: Int get() = events.count { it.state == TraktEventSyncState.FAILED }
     val needsIdentificationCount: Int
-        get() = movies.count { it.state == TraktMovieSyncState.NEEDS_IDENTIFICATION }
+        get() = events.count { it.state == TraktEventSyncState.NEEDS_IDENTIFICATION }
+    val needsTimestampCount: Int
+        get() = events.count { it.state == TraktEventSyncState.NEEDS_TIMESTAMP }
 }
 
 class TraktSyncRepository(
     private val database: EsperDatabase,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    fun observeCompletedMovies(): Flow<TraktSyncOverview> =
-        combine(
+    private data class MediaSnapshot(
+        val movies: List<Movie>,
+        val shows: List<TvShow>,
+        val seasons: List<Season>,
+        val episodes: List<Episode>,
+    )
+
+    fun observeWatchEvents(): Flow<TraktSyncOverview> {
+        val media = combine(
             database.movieDao().observeAll(),
-            database.playbackStatusDao().observeAll(),
+            database.tvShowDao().observeAll(),
+            database.seasonDao().observeAll(),
             database.episodeDao().observeAll(),
+        ) { movies, shows, seasons, episodes ->
+            MediaSnapshot(movies, shows, seasons, episodes)
+        }
+        return combine(
+            database.watchEventDao().observeAll(),
+            media,
             database.syncRecordDao().observeAll(),
             database.preferenceDao().observeAll(),
-        ) { movies, statuses, episodes, records, preferences ->
-            val watchedByFile = statuses.associateBy { it.mediaFileId }
-            val episodeFileIds = episodes.mapTo(hashSetOf(), Episode::mediaFileId)
+        ) { events, snapshot, records, preferences ->
+            val moviesByFile = snapshot.movies.associateBy { it.mediaFileId }
+            val episodesByFile = snapshot.episodes.associateBy { it.mediaFileId }
+            val showsById = snapshot.shows.associateBy { it.id }
+            val seasonsById = snapshot.seasons.associateBy { it.id }
             val accountId = preferences.firstOrNull {
                 it.key == IntegrationSettingsRepository.TRAKT_ACCOUNT_ID
             }?.value
             val operation = accountId?.let(TraktHistorySync::operationForAccount)
             val traktRecords = records
-                .filter { it.operation == operation && it.entityType == "movie" }
+                .filter { it.operation == operation && it.entityType == TraktHistorySync.WATCH_EVENT_ENTITY }
                 .associateBy { it.entityId }
-            val items = movies.mapNotNull { movie ->
-                if (movie.mediaFileId in episodeFileIds) return@mapNotNull null
-                val watched = watchedByFile[movie.mediaFileId] ?: return@mapNotNull null
-                val watchedAt = TraktMovieCompletionRules.timestamp(watched, now())
-                    ?: return@mapNotNull null
-                val record = traktRecords[movie.mediaFileId.toString()]
-                TraktMovieSyncItem(
+            val currentTime = now()
+            val items = events.map { event ->
+                val episode = episodesByFile[event.mediaFileId]
+                val show = episode?.let { showsById[it.tvShowId] }
+                val movie = if (episode == null) moviesByFile[event.mediaFileId] else null
+                val seasonNumber = episode?.seasonId?.let { seasonsById[it]?.seasonNumber }
+                val title = when {
+                    movie != null -> movie.title
+                    show != null -> show.title
+                    else -> "Unavailable media · ${event.mediaFileId}"
+                }
+                val subtitle = when {
+                    movie != null -> movie.year?.toString()
+                    episode != null -> buildString {
+                        if (seasonNumber != null) {
+                            append("S")
+                            append(seasonNumber.toString().padStart(2, '0'))
+                        }
+                        append("E")
+                        append(episode.episodeNumber.toString().padStart(2, '0'))
+                        episode.title?.takeIf(String::isNotBlank)?.let {
+                            append(" · ")
+                            append(it)
+                        }
+                    }
+                    else -> null
+                }
+                val hasIdentifier = when {
+                    movie != null -> movie.traktIdentifiers().isNotEmpty
+                    episode != null -> show?.traktIdentifiers()?.isNotEmpty == true &&
+                        seasonNumber != null && seasonNumber >= 0 && episode.episodeNumber > 0
+                    else -> false
+                }
+                TraktWatchEventItem(
+                    event = event,
+                    title = title,
+                    subtitle = subtitle,
                     movie = movie,
-                    watchedAt = watchedAt,
-                    state = TraktMovieSyncRules.state(record, movie.traktIdentifiers().isNotEmpty),
+                    episode = episode,
+                    show = show,
+                    state = TraktMovieSyncRules.state(
+                        traktRecords[event.eventId],
+                        hasIdentifier,
+                        event.watchedAtUtcMs?.let { it in 1..currentTime } == true,
+                    ),
                 )
             }
             TraktSyncOverview(
-                movies = items.sortedBy { it.movie.title.lowercase() },
+                events = items.sortedByDescending {
+                    it.event.watchedAtUtcMs ?: it.event.createdAt
+                },
                 lastSyncAt = accountId?.let { currentAccount ->
                     preferences.firstOrNull {
                         it.key == TraktHistorySync.lastSyncPreferenceKey(currentAccount)
@@ -86,4 +157,12 @@ class TraktSyncRepository(
                 },
             )
         }
+    }
+
+    suspend fun deleteWatchEvent(eventId: String): Boolean = database.withTransaction {
+        val deleted = database.watchEventDao().delete(eventId)
+        if (deleted == 0) return@withTransaction false
+        database.syncRecordDao().deleteForEntity(TraktHistorySync.WATCH_EVENT_ENTITY, eventId)
+        true
+    }
 }

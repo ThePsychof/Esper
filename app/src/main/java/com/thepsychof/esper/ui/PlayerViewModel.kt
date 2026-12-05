@@ -58,6 +58,7 @@ data class PlayerUiState(
     val isEnded: Boolean = false,
     val trackRevision: Int = 0,
     val externalSubtitleDelaySupported: Boolean = false,
+    val subtitleDelayMs: Int = 0,
     val isExternalSubtitleActive: Boolean = false,
     val externalSubtitleError: String? = null,
 )
@@ -83,6 +84,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var persistenceJob: Job? = null
     private var initializedUri: String? = null
     private var currentUri: String? = null
+    private var completionRecordedForCurrentMedia = false
     private data class ExternalSubtitle(
         val sourceUri: Uri,
         val mimeType: String,
@@ -103,12 +105,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         override fun onIsPlayingChanged(isPlaying: Boolean) = refresh()
         override fun onPlaybackStateChanged(playbackState: Int) {
             refresh()
-            if (playbackState == Player.STATE_ENDED) {
+            if (playbackState == Player.STATE_ENDED && !completionRecordedForCurrentMedia) {
+                completionRecordedForCurrentMedia = true
                 viewModelScope.launch {
                     mediaFileId?.let {
                         val duration = player.duration.takeIf { value -> value != C.TIME_UNSET }
                             ?.coerceAtLeast(0) ?: 0
-                        repository.setState(it, WatchState.FINISHED, duration, duration)
+                        repository.recordPlaybackCompletion(it, duration)
                         _state.value = _state.value.copy(status = repository.status(it))
                     }
                 }
@@ -175,7 +178,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _externalSubtitleText.value = null
         externalSubtitles.clear()
         mediaFileId = fileId
-        _state.value = PlayerUiState(error = null)
+        completionRecordedForCurrentMedia = false
+        _state.value = PlayerUiState(
+            error = null,
+            subtitleDelayMs = playerSettingsRepository.readSubtitleDelayForTitle(fileId, uri),
+        )
         viewModelScope.launch {
             val saved = fileId?.let { repository.status(it) }
             val previousEpisode = fileId?.let { repository.previousEpisode(it) }
@@ -194,6 +201,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 episodeInfo = episodeInfo,
             )
             player.setMediaItem(buildMediaItem(uri))
+            applySubtitlePreference()
             player.prepare()
             player.setPlaybackSpeed(_playerSettings.value.defaultSpeed)
             if (saved != null && !saved.isWatched && saved.positionMs > 0) {
@@ -205,7 +213,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun togglePlayback() {
-        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        if (player.playbackState == Player.STATE_ENDED) {
+            completionRecordedForCurrentMedia = false
+            player.seekTo(0)
+        }
         if (player.isPlaying) player.pause() else player.play()
         refresh()
     }
@@ -291,7 +302,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 synchronized(subtitleCacheFiles) { subtitleCacheFiles += subtitle.sourceFile }
                 _state.value = _state.value.copy(externalSubtitleError = null)
                 currentUri?.let(::replaceCurrentMediaItem)
-                if (subtitle.supportsDelay && _playerSettings.value.subtitleDelayMs != 0) {
+                if (subtitle.supportsDelay && _state.value.subtitleDelayMs != 0) {
                     activateExternalSubtitle(subtitle)
                 }
             } catch (error: IOException) {
@@ -307,15 +318,31 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setSubtitleDelay(delayMs: Int) {
+        updateSubtitleDelay(delayMs)
+        persistSubtitleDelay()
+    }
+
+    fun updateSubtitleDelay(delayMs: Int) {
         val subtitle = selectedExternalSubtitle
             ?: tracks(C.TRACK_TYPE_TEXT).firstOrNull(::isTrackSelected)
                 ?.takeIf { it.supportsDelay }
                 ?.let { selected -> externalSubtitles.firstOrNull { it.label == selected.label } }
             ?: return
-        val newDelay = delayMs.coerceIn(-5_000, 5_000)
-        if (newDelay == _playerSettings.value.subtitleDelayMs) return
-        updatePlayerSettings { it.copy(subtitleDelayMs = newDelay) }
-        activateExternalSubtitle(subtitle)
+        val newDelay = delayMs.coerceIn(-10_000, 10_000)
+        if (newDelay == _state.value.subtitleDelayMs) return
+        _state.value = _state.value.copy(subtitleDelayMs = newDelay)
+        if (selectedExternalSubtitle === subtitle) updateExternalSubtitleText()
+        else activateExternalSubtitle(subtitle)
+    }
+
+    fun persistSubtitleDelay() {
+        currentUri?.let { uri ->
+            playerSettingsRepository.saveSubtitleDelayForTitle(
+                mediaFileId,
+                uri,
+                _state.value.subtitleDelayMs,
+            )
+        }
     }
 
     fun updatePlayerSettings(update: (PlayerSettings) -> PlayerSettings) {
@@ -324,6 +351,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         playerSettingsRepository.save(updated)
         _playerSettings.value = updated
         if (updated.defaultSpeed != current.defaultSpeed) setPlaybackSpeed(updated.defaultSpeed)
+        if (updated.subtitlesEnabledByDefault != current.subtitlesEnabledByDefault) {
+            if (!updated.subtitlesEnabledByDefault) deactivateExternalSubtitle()
+            applySubtitlePreference()
+        }
     }
 
     fun selectTrack(option: TrackOption) {
@@ -492,8 +523,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val position = player.currentPosition.coerceAtLeast(0)
         val shouldResume = player.playWhenReady
         player.setMediaItem(buildMediaItem(uri), position)
+        applySubtitlePreference()
         player.prepare()
         player.playWhenReady = shouldResume
+    }
+
+    private fun applySubtitlePreference() {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !_playerSettings.value.subtitlesEnabledByDefault)
+            .build()
     }
 
     private fun activateExternalSubtitle(subtitle: ExternalSubtitle) {
@@ -536,7 +575,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val text = SubtitleTiming.textAt(
             cues = subtitle.cues,
             positionMs = player.currentPosition.coerceAtLeast(0),
-            offsetMs = _playerSettings.value.subtitleDelayMs,
+            offsetMs = _state.value.subtitleDelayMs,
         )
         if (_externalSubtitleText.value != text) _externalSubtitleText.value = text
     }

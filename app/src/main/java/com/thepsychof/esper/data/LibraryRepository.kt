@@ -4,9 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 class LibraryRepository(
     private val context: Context,
@@ -18,18 +20,22 @@ class LibraryRepository(
     private val browser = BrowseRepository(database)
 
     suspend fun addFolder(uri: Uri, grantedFlags: Int): Long =
-        scanner.addSelectedFolder(uri, grantedFlags)
+        withContext(Dispatchers.IO) { scanner.addSelectedFolder(uri, grantedFlags) }
 
-    suspend fun scan(folderId: Long): ScanResult = scanMutex.withLock {
-        scanner.scan(folderId).also { browser.identifyFromFilename() }
+    suspend fun scan(folderId: Long): ScanResult = withContext(Dispatchers.IO) {
+        scanMutex.withLock {
+            scanner.scan(folderId).also { browser.identifyFromFilename() }
+        }
     }
 
-    suspend fun scanAll(): List<ScanResult> = scanMutex.withLock {
-        val results = database.selectedFolderDao().getAll().map { folder ->
-            scanner.scan(folder.id)
+    suspend fun scanAll(): List<ScanResult> = withContext(Dispatchers.IO) {
+        scanMutex.withLock {
+            val results = database.selectedFolderDao().getAll().map { folder ->
+                scanner.scan(folder.id)
+            }
+            browser.identifyFromFilename()
+            results
         }
-        browser.identifyFromFilename()
-        results
     }
 
     suspend fun removeFolder(folderId: Long) {

@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.Mutex
 
 class BrowseViewModel(application: Application) : AndroidViewModel(application) {
     private val database = DatabaseProvider.get(application)
@@ -35,31 +34,6 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
     val error = _error.asStateFlow()
     private val _loadingKey = MutableStateFlow<String?>(null)
     val loadingKey = _loadingKey.asStateFlow()
-    private val refreshMutex = Mutex()
-    private val _refreshing = MutableStateFlow(false)
-    val refreshing = _refreshing.asStateFlow()
-    private val _refreshError = MutableStateFlow<String?>(null)
-    val refreshError = _refreshError.asStateFlow()
-
-    init {
-        viewModelScope.launch { repository.identifyFromFilename() }
-    }
-
-    fun refresh() = viewModelScope.launch {
-        if (!refreshMutex.tryLock()) return@launch
-        _refreshing.value = true
-        _refreshError.value = null
-        try {
-            repository.identifyFromFilename()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            _refreshError.value = error.message ?: "Could not refresh local media."
-        } finally {
-            _refreshing.value = false
-            refreshMutex.unlock()
-        }
-    }
 
     fun search(entry: BrowseEntry) = search(entry, null)
 
@@ -98,11 +72,11 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
         else if (entry.show != null) {
             metadata.identifyShow(entry.show.id, candidate)
             try {
-                metadata.refreshEpisodeStills(entry.show.id)
+                metadata.refreshEpisodeMetadata(entry.show.id)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                _error.value = "Show matched, but episode artwork could not be loaded: " +
+                _error.value = "Show matched, but episode details could not be loaded: " +
                     (error.message ?: "TMDB request failed.")
             }
         }

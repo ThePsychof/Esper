@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,6 +22,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +43,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.text.font.FontWeight
 import com.thepsychof.esper.R
 import com.thepsychof.esper.ui.theme.EsperColors
@@ -66,7 +72,6 @@ private val destinations = listOf(
     AppDestination("home", "Home", EsperGlyph.HOME),
     AppDestination("movies", "Movies", EsperGlyph.MOVIE),
     AppDestination("tv", "TV Shows", EsperGlyph.TV),
-    AppDestination("library", "Library", EsperGlyph.LIBRARY),
 )
 
 @Composable
@@ -76,11 +81,28 @@ fun EsperApp(
     onTraktCallbackHandled: () -> Unit = {},
 ) {
     val navController = rememberNavController()
+    val appRefreshViewModel: AppRefreshViewModel = viewModel()
+    val refreshState by appRefreshViewModel.state.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
     val backStackEntry = navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry.value?.destination
     val isImmersive = currentDestination?.route?.startsWith("player") == true ||
         currentDestination?.route?.startsWith("details") == true
     var pendingTraktCallback by remember { mutableStateOf<Uri?>(null) }
+
+    LaunchedEffect(refreshState.error, refreshState.message) {
+        (refreshState.error ?: refreshState.message)?.let { snackbarHostState.showSnackbar(it) }
+    }
+
+    fun openRootDestination(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = false
+            }
+            launchSingleTop = true
+            restoreState = false
+        }
+    }
 
     LaunchedEffect(traktAuthorizationCallback) {
         if (traktAuthorizationCallback != null) {
@@ -103,15 +125,21 @@ fun EsperApp(
     Scaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (!isImmersive) {
                 MainTopBar(
                     onOpenSettings = {
-                        navController.navigate("settings") { launchSingleTop = true }
+                        openRootDestination("settings")
+                    },
+                    onOpenLibrary = {
+                        openRootDestination("library")
                     },
                     onOpenSync = {
                         navController.navigate("sync") { launchSingleTop = true }
                     },
+                    isRefreshing = refreshState.running,
+                    refreshStage = refreshState.stage,
                 )
             }
         },
@@ -128,13 +156,7 @@ fun EsperApp(
                     NavigationBarItem(
                         selected = selected,
                         onClick = {
-                            navController.navigate(destination.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
+                            openRootDestination(destination.route)
                         },
                         icon = {
                             EsperIcon(
@@ -180,6 +202,7 @@ fun EsperApp(
                 }
                 MediaBrowseScreen(
                     BrowseSection.HOME,
+                    appRefreshViewModel = appRefreshViewModel,
                     onPlay = { openPlayer(it.contentUri, it.displayName, it.id) },
                     onOpenVideo = { picker.launch(arrayOf("video/*")) },
                     onOpenDetails = ::openDetails,
@@ -188,6 +211,7 @@ fun EsperApp(
             composable("movies") {
                 MediaBrowseScreen(
                     BrowseSection.MOVIES,
+                    appRefreshViewModel = appRefreshViewModel,
                     onPlay = { openPlayer(it.contentUri, it.displayName, it.id) },
                     onOpenDetails = ::openDetails,
                 )
@@ -195,6 +219,7 @@ fun EsperApp(
             composable("tv") {
                 MediaBrowseScreen(
                     BrowseSection.SHOWS,
+                    appRefreshViewModel = appRefreshViewModel,
                     onPlay = { openPlayer(it.contentUri, it.displayName, it.id) },
                     onOpenDetails = ::openDetails,
                 )
@@ -202,6 +227,7 @@ fun EsperApp(
             composable("unknown") {
                 MediaBrowseScreen(
                     BrowseSection.UNKNOWN,
+                    appRefreshViewModel = appRefreshViewModel,
                     onPlay = { openPlayer(it.contentUri, it.displayName, it.id) },
                     onOpenDetails = ::openDetails,
                 )
@@ -209,6 +235,7 @@ fun EsperApp(
             composable("library") {
                 LibraryScreen(
                     onPlay = { openPlayer(it.contentUri, it.displayName, it.id) },
+                    appRefreshViewModel = appRefreshViewModel,
                     onOpenUnknown = { navController.navigate("unknown") },
                 )
             }
@@ -263,62 +290,96 @@ fun EsperApp(
 @Composable
 private fun MainTopBar(
     onOpenSettings: () -> Unit,
+    onOpenLibrary: () -> Unit,
     onOpenSync: () -> Unit,
+    isRefreshing: Boolean,
+    refreshStage: String?,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Surface(color = EsperColors.Background, contentColor = EsperColors.Text) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(
                     WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                 )
-                .heightIn(min = 56.dp)
                 .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Image(
-                painter = painterResource(R.drawable.esper_brand_logo),
-                contentDescription = "Esper logo",
-                modifier = Modifier.size(28.dp),
-                contentScale = ContentScale.Fit,
-            )
-            Spacer(Modifier.size(8.dp))
-            Text(
-                "ESPER",
-                color = EsperColors.Cyan,
-                fontWeight = FontWeight.Bold,
-                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                letterSpacing = 2.sp,
-            )
-            Spacer(Modifier.weight(1f))
-            Box {
-                IconButton(onClick = { expanded = true }) {
-                    EsperIcon(EsperGlyph.MENU, "Open navigation menu", Modifier.size(24.dp), EsperColors.Cyan)
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.esper_brand_logo),
+                    contentDescription = "Esper logo",
+                    modifier = Modifier.size(28.dp),
+                    contentScale = ContentScale.Fit,
+                )
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    "ESPER",
+                    color = EsperColors.Cyan,
+                    fontWeight = FontWeight.Bold,
+                    style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                    letterSpacing = 2.sp,
+                )
+                Spacer(Modifier.weight(1f))
+                Box {
+                    IconButton(onClick = { expanded = true }) {
+                        EsperIcon(EsperGlyph.MENU, "Open navigation menu", Modifier.size(24.dp), EsperColors.Cyan)
+                    }
+                    DropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Library") },
+                            leadingIcon = {
+                                EsperIcon(EsperGlyph.LIBRARY, null, Modifier.size(20.dp), EsperColors.Cyan)
+                            },
+                            onClick = {
+                                expanded = false
+                                onOpenLibrary()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Settings") },
+                            leadingIcon = {
+                                EsperIcon(EsperGlyph.SETTINGS, null, Modifier.size(20.dp), EsperColors.Cyan)
+                            },
+                            onClick = {
+                                expanded = false
+                                onOpenSettings()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Sync") },
+                            leadingIcon = {
+                                EsperIcon(EsperGlyph.SYNC, null, Modifier.size(20.dp), EsperColors.Violet)
+                            },
+                            onClick = {
+                                expanded = false
+                                onOpenSync()
+                            },
+                        )
+                    }
                 }
-                DropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false },
+            }
+            if (isRefreshing) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("Settings") },
-                        leadingIcon = {
-                            EsperIcon(EsperGlyph.SETTINGS, null, Modifier.size(20.dp), EsperColors.Cyan)
-                        },
-                        onClick = {
-                            expanded = false
-                            onOpenSettings()
-                        },
+                    LinearProgressIndicator(
+                        modifier = Modifier.weight(1f),
+                        color = EsperColors.Cyan,
+                        trackColor = EsperColors.BackgroundElevated,
                     )
-                    DropdownMenuItem(
-                        text = { Text("Sync") },
-                        leadingIcon = {
-                            EsperIcon(EsperGlyph.SYNC, null, Modifier.size(20.dp), EsperColors.Violet)
-                        },
-                        onClick = {
-                            expanded = false
-                            onOpenSync()
-                        },
+                    Text(
+                        refreshStage ?: "Refreshing",
+                        modifier = Modifier.padding(start = 10.dp),
+                        color = EsperColors.Muted,
+                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
                     )
                 }
             }

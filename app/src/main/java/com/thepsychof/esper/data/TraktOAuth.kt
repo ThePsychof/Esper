@@ -27,6 +27,17 @@ class TraktOAuthException(
     val requiresReauthentication: Boolean = false,
 ) : IllegalStateException(message)
 
+internal fun isExpectedTraktCallback(callback: String, redirectUri: String): Boolean {
+    val callbackUri = runCatching { URI(callback) }.getOrNull() ?: return false
+    val isHttpsCallback = callback.substringBefore('?') == redirectUri &&
+        callbackUri.rawFragment == null
+    val isEsperCallback = callbackUri.scheme == "esper" &&
+        callbackUri.rawAuthority == "trakt" &&
+        callbackUri.rawPath == "/callback" &&
+        callbackUri.rawFragment == null
+    return isHttpsCallback || isEsperCallback
+}
+
 class TraktOAuth(
     private val settings: IntegrationSettingsRepository,
     private val clientId: String,
@@ -43,7 +54,7 @@ class TraktOAuth(
         } == true
 
     suspend fun authorizationUri(): Uri {
-        require(isRedirectConfigured) { "A verified HTTPS Trakt callback is not configured for this build." }
+        require(isRedirectConfigured) { "A valid HTTPS Trakt callback is not configured for this build." }
         require(clientId.isNotBlank()) { "The Trakt application ID is not configured for this build." }
 
         val verifier = randomString(64)
@@ -67,14 +78,18 @@ class TraktOAuth(
     }
 
     suspend fun completeAuthorization(callback: Uri): TraktAccount {
-        require(isRedirectConfigured) { "A verified HTTPS Trakt callback is not configured for this build." }
-        require(callback.toString().substringBefore('?').substringBefore('#') == redirectUri) {
+        require(isRedirectConfigured) { "A valid HTTPS Trakt callback is not configured for this build." }
+        require(isExpectedTraktCallback(callback.toString(), redirectUri)) {
             "Trakt returned to an unexpected callback URL."
         }
         val pending = settings.getSecret(IntegrationSettingsRepository.TRAKT_PENDING_AUTH)
             ?: throw TraktOAuthException("This Trakt sign-in request expired. Start again.")
         val expected = JSONObject(pending)
-        val receivedState = callback.getQueryParameter("state").orEmpty()
+        val receivedStates = callback.getQueryParameters("state")
+        if (receivedStates.size != 1) {
+            throw TraktOAuthException("Trakt sign-in could not be verified. Start again.")
+        }
+        val receivedState = receivedStates.single()
         if (!MessageDigest.isEqual(
                 expected.getString("state").toByteArray(Charsets.UTF_8),
                 receivedState.toByteArray(Charsets.UTF_8),
@@ -84,15 +99,19 @@ class TraktOAuth(
         }
 
         try {
-            callback.getQueryParameter("error")?.let {
+            val errors = callback.getQueryParameters("error")
+            if (errors.size > 1) throw TraktOAuthException("Trakt sign-in was not completed.")
+            errors.singleOrNull()?.let {
                 throw TraktOAuthException(
                     if (it == "access_denied") "Trakt access was not approved."
                     else "Trakt sign-in was not completed.",
                 )
             }
-            val code = callback.getQueryParameter("code")
-                ?.takeIf(String::isNotBlank)
-                ?: throw TraktOAuthException("Trakt did not return an authorization code.")
+            val codes = callback.getQueryParameters("code")
+            if (codes.size != 1 || codes.single().isBlank()) {
+                throw TraktOAuthException("Trakt did not return an authorization code.")
+            }
+            val code = codes.single()
             val tokens = exchange(
                 JSONObject()
                     .put("code", code)
@@ -131,7 +150,7 @@ class TraktOAuth(
             return null
         }
         if (!isRedirectConfigured) {
-            throw TraktOAuthException("Set up the verified HTTPS Trakt callback before refreshing this connection.")
+            throw TraktOAuthException("Set up the HTTPS Trakt callback before refreshing this connection.")
         }
         return try {
             val tokens = exchange(

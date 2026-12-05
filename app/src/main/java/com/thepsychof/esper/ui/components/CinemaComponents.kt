@@ -148,12 +148,13 @@ fun PosterCard(
     progress: Float?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    accessibilityLabel: String? = null,
 ) {
     Column(
         modifier
             .widthPoster()
             .clickable(onClick = onClick)
-            .semantics { contentDescription = "Open $title details" },
+            .semantics { contentDescription = accessibilityLabel ?: "Open $title details" },
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Box(

@@ -13,10 +13,8 @@ import com.thepsychof.esper.data.TraktApiUnauthorizedException
 import com.thepsychof.esper.data.TraktHistorySync
 import com.thepsychof.esper.data.TraktOAuth
 import com.thepsychof.esper.data.TraktOAuthException
-import com.thepsychof.esper.data.TraktMovieSyncState
 import com.thepsychof.esper.data.TraktSyncOverview
 import com.thepsychof.esper.data.TraktSyncRepository
-import com.thepsychof.esper.data.traktIdentifiers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,13 +28,14 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     private val database = DatabaseProvider.get(application)
     private val settings = IntegrationSettingsRepository(database)
     private val oauth = TraktOAuth(settings, BuildConfig.TRAKT_CLIENT_ID, BuildConfig.TRAKT_REDIRECT_URI)
-    val overview = TraktSyncRepository(database).observeCompletedMovies().stateIn(
+    private val traktSyncRepository = TraktSyncRepository(database)
+    val overview = traktSyncRepository.observeWatchEvents().stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5_000),
         TraktSyncOverview(emptyList(), null),
     )
-    private val _selectedMovieIds = MutableStateFlow<Set<Long>>(emptySet())
-    val selectedMovieIds = _selectedMovieIds.asStateFlow()
+    private val _selectedEventIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedEventIds = _selectedEventIds.asStateFlow()
 
     private val _connected = MutableStateFlow(false)
     val connected = _connected.asStateFlow()
@@ -46,6 +45,8 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     val connecting = _connecting.asStateFlow()
     private val _syncing = MutableStateFlow(false)
     val syncing = _syncing.asStateFlow()
+    private val _deletingEventId = MutableStateFlow<String?>(null)
+    val deletingEventId = _deletingEventId.asStateFlow()
     private val _processed = MutableStateFlow(0)
     val processed = _processed.asStateFlow()
     private val _total = MutableStateFlow(0)
@@ -59,26 +60,22 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
 
     private val callbackMutex = Mutex()
     private val syncMutex = Mutex()
-    val callbackReady: Boolean get() = oauth.isRedirectConfigured && isAppLinkVerified()
+    val callbackReady: Boolean get() = oauth.isRedirectConfigured
     val callbackIssue: String?
         get() = when {
             !oauth.isRedirectConfigured -> callbackSetupMessage()
             !isAppLinkVerified() ->
-                "Android has not verified Esper's Trakt App Link. Check the domain's assetlinks.json and reinstall the app."
+                "Android has not verified the Trakt App Link. After authorizing in your browser, tap Return to Esper to finish connecting."
             else -> null
         }
 
     init {
         viewModelScope.launch {
             overview.collect { current ->
-                val selectableIds = current.movies
-                    .filter {
-                        it.state == TraktMovieSyncState.PENDING ||
-                            it.state == TraktMovieSyncState.FAILED
-                    }
-                    .filter { it.movie.traktIdentifiers().isNotEmpty }
-                    .mapTo(hashSetOf()) { it.movie.mediaFileId }
-                _selectedMovieIds.update { selected -> selected intersect selectableIds }
+                val selectableIds = current.events
+                    .filter { it.state.canSelectForSync }
+                    .mapTo(hashSetOf()) { it.event.eventId }
+                _selectedEventIds.update { selected -> selected intersect selectableIds }
             }
         }
         viewModelScope.launch {
@@ -102,36 +99,72 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setMovieSelected(mediaFileId: Long, selected: Boolean) {
-        val item = overview.value.movies.firstOrNull { it.movie.mediaFileId == mediaFileId }
+    fun setEventSelected(eventId: String, selected: Boolean) {
+        val item = overview.value.events.firstOrNull { it.event.eventId == eventId }
             ?: return
-        if (item.state != TraktMovieSyncState.PENDING &&
-            item.state != TraktMovieSyncState.FAILED
-        ) return
-        if (!item.movie.traktIdentifiers().isNotEmpty) return
-        _selectedMovieIds.update { current ->
-            if (selected) current + mediaFileId else current - mediaFileId
+        if (!item.state.canSelectForSync) return
+        _selectedEventIds.update { current ->
+            if (selected) current + eventId else current - eventId
         }
     }
 
-    fun selectAllMovies(selected: Boolean) {
-        val selectableIds = overview.value.movies
-            .filter {
-                it.state == TraktMovieSyncState.PENDING ||
-                    it.state == TraktMovieSyncState.FAILED
+    fun selectAllEvents(selected: Boolean) {
+        val selectableIds = overview.value.events
+            .filter { it.state.canSelectForSync }
+            .mapTo(hashSetOf()) { it.event.eventId }
+        _selectedEventIds.value = if (selected) selectableIds else emptySet()
+    }
+
+    fun updateWatchEventTimestamp(eventId: String, watchedAtUtcMs: Long) = viewModelScope.launch {
+        _error.value = null
+        _message.value = null
+        if (watchedAtUtcMs !in 1..System.currentTimeMillis()) {
+            _error.value = "Choose a watch date and time that is not in the future."
+            return@launch
+        }
+        try {
+            val event = database.watchEventDao().find(eventId)
+                ?: run {
+                    _error.value = "This watch event is no longer available."
+                    return@launch
+                }
+            database.watchEventDao().updateTimestamp(event.eventId, watchedAtUtcMs)
+            _message.value = "Watch time updated."
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _error.value = error.message ?: "Could not update this watch time."
+        }
+    }
+
+    fun deleteWatchEvent(eventId: String) = viewModelScope.launch {
+        _error.value = null
+        _message.value = null
+        if (!syncMutex.tryLock()) {
+            _error.value = "Wait for synchronization to finish before deleting a viewing."
+            return@launch
+        }
+        _deletingEventId.value = eventId
+        try {
+            if (!traktSyncRepository.deleteWatchEvent(eventId)) {
+                _error.value = "This viewing is no longer available."
+                return@launch
             }
-            .filter { it.movie.traktIdentifiers().isNotEmpty }
-            .mapTo(hashSetOf()) { it.movie.mediaFileId }
-        _selectedMovieIds.value = if (selected) selectableIds else emptySet()
+            _selectedEventIds.update { it - eventId }
+            _message.value = "Viewing removed from local history."
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _error.value = error.message ?: "Could not delete this viewing."
+        } finally {
+            _deletingEventId.value = null
+            syncMutex.unlock()
+        }
     }
 
     fun connect() = viewModelScope.launch {
         if (!oauth.isRedirectConfigured) {
             _error.value = callbackSetupMessage()
-            return@launch
-        }
-        if (!isAppLinkVerified()) {
-            _error.value = callbackIssue
             return@launch
         }
         _error.value = null
@@ -182,11 +215,11 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncMovies() = viewModelScope.launch {
+    fun syncSelectedEvents() = viewModelScope.launch {
         if (!syncMutex.tryLock()) return@launch
-        val selected = _selectedMovieIds.value
+        val selected = _selectedEventIds.value
         if (selected.isEmpty()) {
-            _error.value = "Select at least one completed movie to sync."
+            _error.value = "Select at least one eligible watch event to sync."
             syncMutex.unlock()
             return@launch
         }
@@ -219,8 +252,13 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
                     throw TraktOAuthException("Trakt rejected the refreshed token. Connect your account again.", true)
                 }
             }
+            _selectedEventIds.update { it intersect result.failedEventIds }
             _message.value = buildString {
-                append("${result.synced} movies synced · ${result.skipped} already synced · ${result.failed} failed.")
+                append(
+                    "${result.added} added · ${result.updated} updated · " +
+                        "${result.existing} already on Trakt · ${result.skipped} unavailable · " +
+                        "${result.failed} failed.",
+                )
                 result.firstError?.let { append(" $it") }
             }
         } catch (error: CancellationException) {
@@ -255,7 +293,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun syncWithAccessToken(
         accessToken: String,
         accountId: String,
-        selectedMediaFileIds: Set<Long>,
+        selectedEventIds: Set<String>,
     ) =
         TraktHistorySync(
             database,
@@ -264,9 +302,8 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
                 _total.value = total
                 _currentTitle.value = title
             },
-        ).sync(BuildConfig.TRAKT_CLIENT_ID, accessToken, accountId, selectedMediaFileIds)
+        ).sync(BuildConfig.TRAKT_CLIENT_ID, accessToken, accountId, selectedEventIds)
 
     private fun callbackSetupMessage(): String =
-        "Trakt connection needs a verified HTTPS callback. Configure traktRedirectUri for this build and host " +
-            "assetlinks.json for com.thepsychof.esper; Esper will not use an unverified redirect."
+        "Trakt connection needs a valid HTTPS callback URL. Configure traktRedirectUri for this build."
 }

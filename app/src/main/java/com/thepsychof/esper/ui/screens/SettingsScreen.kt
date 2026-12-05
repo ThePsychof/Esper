@@ -113,7 +113,7 @@ fun SettingsScreen(
             )
             Text(
                 "Only completed local movies are submitted, and synchronization never runs automatically. " +
-                    "A verified HTTPS Android App Link is required for account connection.",
+                    "If Android cannot open the authorization callback directly, tap Return to Esper in your browser.",
                 color = EsperColors.Muted,
                 style = MaterialTheme.typography.bodySmall,
             )

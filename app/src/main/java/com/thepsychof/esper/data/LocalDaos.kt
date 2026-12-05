@@ -289,6 +289,27 @@ interface PlaybackStatusDao {
 }
 
 @Dao
+interface WatchEventDao {
+    @Query("SELECT * FROM WatchEvent ORDER BY watchedAtUtcMs DESC, createdAt DESC")
+    fun observeAll(): Flow<List<WatchEvent>>
+
+    @Query("SELECT * FROM WatchEvent ORDER BY watchedAtUtcMs DESC, createdAt DESC")
+    suspend fun getAll(): List<WatchEvent>
+
+    @Query("SELECT * FROM WatchEvent WHERE eventId = :eventId LIMIT 1")
+    suspend fun find(eventId: String): WatchEvent?
+
+    @Upsert
+    suspend fun upsert(event: WatchEvent)
+
+    @Query("UPDATE WatchEvent SET watchedAtUtcMs = :watchedAtUtcMs WHERE eventId = :eventId")
+    suspend fun updateTimestamp(eventId: String, watchedAtUtcMs: Long?)
+
+    @Query("DELETE FROM WatchEvent WHERE eventId = :eventId")
+    suspend fun delete(eventId: String): Int
+}
+
+@Dao
 interface SyncRecordDao {
     @Query("SELECT * FROM SyncRecord ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<SyncRecord>>
@@ -304,6 +325,9 @@ interface SyncRecordDao {
 
     @Query("DELETE FROM SyncRecord WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("DELETE FROM SyncRecord WHERE entityType = :entityType AND entityId = :entityId")
+    suspend fun deleteForEntity(entityType: String, entityId: String): Int
 }
 
 @Dao

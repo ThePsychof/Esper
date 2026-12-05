@@ -1,4 +1,5 @@
 import java.net.URI
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -7,13 +8,26 @@ plugins {
     alias(libs.plugins.room)
 }
 
-val traktRedirectUri = providers.gradleProperty("traktRedirectUri").orElse("").get()
+val localBuildProperties = Properties().also { properties ->
+    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use(properties::load)
+}
+val traktRedirectUri = providers.gradleProperty("traktRedirectUri")
+    .orElse(localBuildProperties.getProperty("traktRedirectUri") ?: "https://thepsychof.github.io/Esper/doc/")
+    .get()
 val traktRedirect = runCatching { URI(traktRedirectUri) }
     .getOrNull()
-    ?.takeIf { it.scheme.equals("https", ignoreCase = true) && !it.host.isNullOrBlank() }
+    ?.takeIf {
+        it.scheme.equals("https", ignoreCase = true) &&
+            !it.host.isNullOrBlank() &&
+            !it.rawPath.isNullOrBlank() &&
+            it.rawQuery == null &&
+            it.rawFragment == null &&
+            it.rawUserInfo == null
+    }
 val escapedTraktRedirectUri = traktRedirectUri.replace("\\", "\\\\").replace("\"", "\\\"")
 val tmdbApiKey = providers.environmentVariable("TMDB_API_KEY")
     .orElse(providers.gradleProperty("tmdbApiKey"))
+    .orElse(localBuildProperties.getProperty("tmdbApiKey") ?: "")
     .orElse("")
     .get()
 val escapedTmdbApiKey = tmdbApiKey.replace("\\", "\\\\").replace("\"", "\\\"")

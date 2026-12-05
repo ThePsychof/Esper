@@ -17,10 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,6 +38,7 @@ import com.thepsychof.esper.data.MediaKind
 import com.thepsychof.esper.data.MetadataReviewItem
 import com.thepsychof.esper.data.SelectedFolder
 import com.thepsychof.esper.data.TmdbCandidate
+import com.thepsychof.esper.ui.AppRefreshViewModel
 import com.thepsychof.esper.ui.LibraryViewModel
 import com.thepsychof.esper.ui.MetadataIdentificationUiState
 import com.thepsychof.esper.ui.components.ContentHeading
@@ -51,6 +50,7 @@ import com.thepsychof.esper.ui.theme.EsperColors
 @OptIn(ExperimentalLayoutApi::class)
 fun LibraryScreen(
     onPlay: (MediaFile) -> Unit,
+    appRefreshViewModel: AppRefreshViewModel,
     onOpenUnknown: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = viewModel(),
@@ -61,7 +61,8 @@ fun LibraryScreen(
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
-    val metadataState by viewModel.metadataIdentification.collectAsStateWithLifecycle()
+    val refreshState by appRefreshViewModel.state.collectAsStateWithLifecycle()
+    val metadataState by appRefreshViewModel.metadataIdentification.collectAsStateWithLifecycle()
     val identifiedCount = files.count {
         FilenameParser.parse(it.displayName).kind != MediaKind.UNKNOWN
     }
@@ -87,8 +88,8 @@ fun LibraryScreen(
     }
 
     NeonPullToRefreshBox(
-        isRefreshing = loading,
-        onRefresh = viewModel::refreshAll,
+        isRefreshing = refreshState.running,
+        onRefresh = appRefreshViewModel::refresh,
         modifier = modifier.fillMaxSize(),
     ) {
         LazyColumn(
@@ -100,7 +101,7 @@ fun LibraryScreen(
             }
             item {
                 Text(
-                    "Your files stay yours. Pull down to scan selected locations.",
+                    "Your files stay yours. Pull down to refresh your library and metadata.",
                     modifier = Modifier.padding(top = 5.dp, bottom = 18.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = EsperColors.Muted,
@@ -119,33 +120,16 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(onClick = { folderPicker.launch(null) }) { Text("Add media folder") }
+                    Button(
+                        onClick = { folderPicker.launch(null) },
+                        enabled = !loading && !refreshState.running,
+                    ) { Text("Add media folder") }
                     if (unknownCount > 0) {
                         OutlinedButton(onClick = onOpenUnknown) { Text("Review $unknownCount unknown") }
                     }
-                    Button(
-                        onClick = viewModel::identifyMetadata,
-                        enabled = !loading && !metadataState.running,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = EsperColors.Surface),
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        ) {
-                            if (metadataState.running) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = EsperColors.Cyan,
-                                    strokeWidth = 2.dp,
-                                )
-                            }
-                            Text("🔄️ MetaData", color = EsperColors.Cyan)
-                        }
-                    }
                 }
             }
-            error?.let { errorMessage ->
+            (refreshState.error ?: error)?.let { errorMessage ->
                 item {
                     Text(
                         errorMessage,
@@ -156,11 +140,7 @@ fun LibraryScreen(
             }
             message?.let { statusMessage ->
                 item {
-                    Text(
-                        statusMessage,
-                        color = EsperColors.Cyan,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
+                    Text(statusMessage, color = EsperColors.Cyan, modifier = Modifier.padding(vertical = 8.dp))
                 }
             }
             item {
@@ -170,7 +150,7 @@ fun LibraryScreen(
                 MetadataReviewRow(
                     item = item,
                     busy = metadataState.reviewingKey != null,
-                    onChoose = { candidate -> viewModel.identifyReviewItem(item, candidate) },
+                    onChoose = { candidate -> appRefreshViewModel.identifyReviewItem(item, candidate) },
                 )
             }
             item {

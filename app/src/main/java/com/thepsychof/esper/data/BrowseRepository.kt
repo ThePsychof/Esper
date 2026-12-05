@@ -3,6 +3,7 @@ package com.thepsychof.esper.data
 import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import java.util.UUID
 
 data class BrowseEntry(
     val file: MediaFile,
@@ -107,15 +108,27 @@ class BrowseRepository(private val database: EsperDatabase) {
                 if (state == WatchState.NONE) {
                     statuses.deleteForMedia(fileId)
                 } else {
+                    val now = System.currentTimeMillis()
                     val status = WatchStatusRules.create(
                         state,
                         fileId,
                         old?.positionMs ?: 0,
                         old?.durationMs ?: 0,
-                        System.currentTimeMillis(),
+                        now,
                         old?.id ?: 0,
                     )
                     if (status != null) statuses.upsert(status)
+                    if (state == WatchState.FINISHED && old?.isWatched != true) {
+                        database.watchEventDao().upsert(
+                            WatchEvent(
+                                eventId = UUID.randomUUID().toString(),
+                                mediaFileId = fileId,
+                                watchedAtUtcMs = now,
+                                createdAt = now,
+                                source = "manual",
+                            ),
+                        )
+                    }
                 }
             }
         }

@@ -2,6 +2,8 @@ package com.thepsychof.esper.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import androidx.room.withTransaction
+import java.util.UUID
 
 data class ContinueWatchingItem(
     val mediaFile: MediaFile,
@@ -203,19 +205,60 @@ class PlaybackRepository(private val database: EsperDatabase) {
         durationMs: Long = 0,
     ) {
         val dao = database.playbackStatusDao()
-        if (state == WatchState.NONE) {
-            dao.deleteForMedia(mediaFileId)
-            return
+        database.withTransaction {
+            val old = dao.findByMediaFileId(mediaFileId)
+            if (state == WatchState.NONE) {
+                dao.deleteForMedia(mediaFileId)
+                return@withTransaction
+            }
+            val now = System.currentTimeMillis()
+            val status = WatchStatusRules.create(
+                state,
+                mediaFileId,
+                positionMs,
+                durationMs,
+                now,
+                old?.id ?: 0,
+            ) ?: return@withTransaction
+            dao.upsert(status)
+            if (state == WatchState.FINISHED && old?.isWatched != true) {
+                database.watchEventDao().upsert(
+                    WatchEvent(
+                        eventId = UUID.randomUUID().toString(),
+                        mediaFileId = mediaFileId,
+                        watchedAtUtcMs = now,
+                        createdAt = now,
+                        source = "manual",
+                    ),
+                )
+            }
         }
-        val old = dao.findByMediaFileId(mediaFileId)
-        val status = WatchStatusRules.create(
-            state,
-            mediaFileId,
-            positionMs,
-            durationMs,
-            System.currentTimeMillis(),
-            old?.id ?: 0,
-        ) ?: return
-        dao.upsert(status)
+    }
+
+    suspend fun recordPlaybackCompletion(mediaFileId: Long, durationMs: Long) {
+        val now = System.currentTimeMillis()
+        val statusDao = database.playbackStatusDao()
+        database.withTransaction {
+            val old = statusDao.findByMediaFileId(mediaFileId)
+            val duration = durationMs.coerceAtLeast(0)
+            val completedStatus = WatchStatusRules.create(
+                WatchState.FINISHED,
+                mediaFileId,
+                duration,
+                duration,
+                now,
+                old?.id ?: 0,
+            )
+            if (completedStatus != null) statusDao.upsert(completedStatus)
+            database.watchEventDao().upsert(
+                WatchEvent(
+                    eventId = UUID.randomUUID().toString(),
+                    mediaFileId = mediaFileId,
+                    watchedAtUtcMs = now,
+                    createdAt = now,
+                    source = "playback",
+                ),
+            )
+        }
     }
 }

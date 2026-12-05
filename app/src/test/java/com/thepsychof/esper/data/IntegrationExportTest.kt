@@ -6,6 +6,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 class IntegrationExportTest {
@@ -28,10 +31,51 @@ class IntegrationExportTest {
         assertEquals("tt0137523", ids.getString("imdb"))
         assertEquals(123, ids.getInt("trakt"))
         assertEquals(
-            "2026-12-04T10:00:00Z",
+            "2026-12-04T10:00:00.000Z",
             movie.getString("watched_at"),
         )
         assertFalse(payload.has("shows"))
+    }
+
+    @Test
+    fun traktEpisodePayloadUsesShowAndEpisodeCoordinatesWithUtcPrecision() {
+        val payload = JSONObject(
+            TraktPayload.forItem(
+                TraktHistoryItem(
+                    localId = 21,
+                    eventId = "watch-event-21",
+                    title = "Example Show",
+                    ids = TraktMovieIds(tmdbId = 42),
+                    watchedAt = "2026-12-04T10:13:59Z",
+                    episode = TraktEpisodeCoordinates(seasonNumber = 2, episodeNumber = 7),
+                ),
+            ),
+        )
+
+        val show = payload.getJSONArray("shows").getJSONObject(0)
+        assertEquals(42, show.getJSONObject("ids").getInt("tmdb"))
+        val season = show.getJSONArray("seasons").getJSONObject(0)
+        assertEquals(2, season.getInt("number"))
+        val episode = season.getJSONArray("episodes").getJSONObject(0)
+        assertEquals(7, episode.getInt("number"))
+        assertEquals("2026-12-04T10:13:59.000Z", episode.getString("watched_at"))
+        assertFalse(payload.has("movies"))
+    }
+
+    @Test
+    fun remoteHistoryMatchIsConsumedOnceForRepeatedWatchEvents() {
+        val firstWatch = TraktHistoryItem(
+            localId = 12,
+            eventId = "watch-1",
+            title = "Fight Club",
+            ids = TraktMovieIds(tmdbId = 550),
+            watchedAt = "2026-12-04T10:00:00Z",
+        )
+        val repeatedWatch = firstWatch.copy(eventId = "watch-2")
+        val remoteHistory = mutableListOf(TraktRemoteHistoryEvent(firstWatch.remoteMatchKeys()))
+
+        assertTrue(consumeRemoteMatch(remoteHistory, firstWatch))
+        assertFalse(consumeRemoteMatch(remoteHistory, repeatedWatch))
     }
 
     @Test
@@ -83,11 +127,11 @@ class IntegrationExportTest {
     @Test
     fun traktSyncRecordsAndTimestampsAreScopedToAccount() {
         assertEquals(
-            "trakt-history:account-a",
+            "trakt-history-verified:account-a",
             TraktHistorySync.operationForAccount("account-a"),
         )
         assertEquals(
-            "trakt-history:account-b",
+            "trakt-history-verified:account-b",
             TraktHistorySync.operationForAccount("account-b"),
         )
         assertFalse(
@@ -126,6 +170,39 @@ class IntegrationExportTest {
                 SyncRecord(1, "movie", "12", "trakt-history", "succeeded", 1),
                 hasIdentifier = true,
             ),
+        )
+        assertEquals(
+            TraktEventSyncState.NEEDS_TIMESTAMP,
+            TraktMovieSyncRules.state(null, hasIdentifier = true, hasTimestamp = false),
+        )
+    }
+
+    @Test
+    fun watchTimestampUsesUtcMillisecondPrecisionAndLocalZoneConversion() {
+        assertEquals(
+            "2026-12-04T10:13:59.999Z",
+            WatchTimestamp.toTraktUtc(Instant.parse("2026-12-04T10:13:59.999Z").toEpochMilli()),
+        )
+        assertEquals(
+            Instant.parse("2025-12-31T10:30:00Z").toEpochMilli(),
+            WatchTimestamp.fromLocalDateTime(
+                LocalDateTime.of(2026, 1, 1, 0, 30),
+                ZoneId.of("Pacific/Kiritimati"),
+            ),
+        )
+    }
+
+    @Test
+    fun watchTimestampResolvesDaylightSavingGapsAndOverlapsInDeviceZone() {
+        val zone = ZoneId.of("America/New_York")
+
+        assertEquals(
+            Instant.parse("2024-03-10T07:30:00Z").toEpochMilli(),
+            WatchTimestamp.fromLocalDateTime(LocalDateTime.of(2024, 3, 10, 2, 30), zone),
+        )
+        assertEquals(
+            Instant.parse("2024-11-03T05:30:00Z").toEpochMilli(),
+            WatchTimestamp.fromLocalDateTime(LocalDateTime.of(2024, 11, 3, 1, 30), zone),
         )
     }
 

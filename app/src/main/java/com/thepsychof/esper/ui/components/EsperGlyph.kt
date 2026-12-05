@@ -20,6 +20,8 @@ enum class EsperGlyph {
     SETTINGS,
     MENU,
     SYNC,
+    REFRESH,
+    ADD,
     SEARCH,
     PLAY,
     PAUSE,
@@ -38,6 +40,8 @@ enum class EsperGlyph {
     LOCK,
     UNLOCK,
     MORE,
+    BRIGHTNESS,
+    VOLUME,
 }
 
 @Composable
@@ -118,6 +122,21 @@ fun EsperIcon(
                 line(0.27f, 0.7f, 0.63f, 0.7f)
                 line(0.75f, 0.3f, 0.75f, 0.5f)
                 line(0.25f, 0.5f, 0.25f, 0.7f)
+            }
+            EsperGlyph.REFRESH -> {
+                val arc = Path().apply {
+                    moveTo(w * 0.77f, h * 0.36f)
+                    cubicTo(w * 0.69f, h * 0.2f, w * 0.48f, h * 0.13f, w * 0.31f, h * 0.24f)
+                    cubicTo(w * 0.12f, h * 0.36f, w * 0.12f, h * 0.64f, w * 0.31f, h * 0.76f)
+                    cubicTo(w * 0.48f, h * 0.87f, w * 0.69f, h * 0.8f, w * 0.77f, h * 0.64f)
+                }
+                drawPath(arc, tint, style = stroke)
+                line(0.77f, 0.17f, 0.77f, 0.38f)
+                line(0.77f, 0.38f, 0.57f, 0.36f)
+            }
+            EsperGlyph.ADD -> {
+                line(0.5f, 0.2f, 0.5f, 0.8f)
+                line(0.2f, 0.5f, 0.8f, 0.5f)
             }
             EsperGlyph.SEARCH -> {
                 drawCircle(tint, radius = w * 0.28f, center = Offset(w * 0.43f, h * 0.42f), style = stroke)
@@ -240,6 +259,36 @@ fun EsperIcon(
                 drawCircle(tint, radius = w * 0.07f, center = Offset(w * 0.5f, h * 0.24f))
                 drawCircle(tint, radius = w * 0.07f, center = Offset(w * 0.5f, h * 0.5f))
                 drawCircle(tint, radius = w * 0.07f, center = Offset(w * 0.5f, h * 0.76f))
+            }
+            EsperGlyph.BRIGHTNESS -> {
+                drawCircle(tint, radius = w * 0.2f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                for (i in 0 until 8) {
+                    val angle = Math.PI * i / 4
+                    val x1 = 0.5f + kotlin.math.cos(angle).toFloat() * 0.32f
+                    val y1 = 0.5f + kotlin.math.sin(angle).toFloat() * 0.32f
+                    val x2 = 0.5f + kotlin.math.cos(angle).toFloat() * 0.44f
+                    val y2 = 0.5f + kotlin.math.sin(angle).toFloat() * 0.44f
+                    line(x1, y1, x2, y2)
+                }
+            }
+            EsperGlyph.VOLUME -> {
+                val speaker = Path().apply {
+                    moveTo(w * 0.16f, h * 0.4f)
+                    lineTo(w * 0.34f, h * 0.4f)
+                    lineTo(w * 0.55f, h * 0.22f)
+                    lineTo(w * 0.55f, h * 0.78f)
+                    lineTo(w * 0.34f, h * 0.6f)
+                    lineTo(w * 0.16f, h * 0.6f)
+                    close()
+                }
+                drawPath(speaker, tint)
+                val outerArc = Path().apply {
+                    moveTo(w * 0.65f, h * 0.32f)
+                    cubicTo(w * 0.83f, h * 0.42f, w * 0.83f, h * 0.58f, w * 0.65f, h * 0.68f)
+                }
+                drawPath(outerArc, tint, style = stroke)
+                line(0.7f, 0.42f, 0.77f, 0.5f)
+                line(0.77f, 0.5f, 0.7f, 0.58f)
             }
         }
     }

@@ -25,6 +25,26 @@ data class TmdbCandidate(
     val releaseDate: String?,
 )
 
+data class TmdbEpisodeMetadata(
+    val title: String?,
+    val stillPath: String?,
+)
+
+internal fun parseTmdbEpisodeMetadata(body: String): Map<Int, TmdbEpisodeMetadata> {
+    val episodes = JSONObject(body).optJSONArray("episodes") ?: return emptyMap()
+    return buildMap {
+        for (index in 0 until episodes.length()) {
+            val episode = episodes.optJSONObject(index) ?: continue
+            val number = episode.optInt("episode_number").takeIf { it > 0 } ?: continue
+            val title = episode.optString("name").takeIf(String::isNotBlank)
+            val stillPath = episode.optString("still_path").takeIf(String::isNotBlank)
+            if (title != null || stillPath != null) {
+                put(number, TmdbEpisodeMetadata(title, stillPath))
+            }
+        }
+    }
+}
+
 data class MetadataReviewItem(
     val key: String,
     val localId: Long,
@@ -50,6 +70,20 @@ data class MetadataIdentificationResult(
     val ambiguous: Int,
     val failedRequests: Int,
     val reviewItems: List<MetadataReviewItem>,
+    val firstFailure: String?,
+)
+
+data class MetadataRefreshProgress(
+    val processed: Int,
+    val total: Int,
+    val currentTitle: String?,
+)
+
+data class MetadataRefreshResult(
+    val processed: Int,
+    val total: Int,
+    val refreshed: Int,
+    val failedRequests: Int,
     val firstFailure: String?,
 )
 
@@ -92,7 +126,8 @@ private fun normalizeMatchTitle(value: String): String =
 
 interface TmdbClient {
     suspend fun search(query: String, year: Int?, kind: MediaKind): List<TmdbCandidate>
-    suspend fun episodeStills(showId: Int, seasonNumber: Int): Map<Int, String> = emptyMap()
+    suspend fun details(tmdbId: Int, kind: MediaKind): TmdbCandidate? = null
+    suspend fun episodeMetadata(showId: Int, seasonNumber: Int): Map<Int, TmdbEpisodeMetadata> = emptyMap()
 }
 
 class HttpTmdbClient(
@@ -119,6 +154,59 @@ class HttpTmdbClient(
                 if (kind == MediaKind.TV_EPISODE && year != null) appendQueryParameter("first_air_date_year", year.toString())
             }
             .build()
+        val results = requestJson(url).optJSONArray("results") ?: return@withContext emptyList()
+        (0 until results.length()).mapNotNull { index ->
+            results.optJSONObject(index)?.toCandidate(kind)
+        }
+    }
+
+    override suspend fun details(tmdbId: Int, kind: MediaKind): TmdbCandidate? = withContext(Dispatchers.IO) {
+        requireApiKey()
+        require(kind != MediaKind.UNKNOWN) { "Choose movie or TV before refreshing metadata." }
+        val endpoint = if (kind == MediaKind.MOVIE) "movie" else "tv"
+        val url = Uri.parse("https://api.themoviedb.org/3")
+            .buildUpon()
+            .appendPath(endpoint)
+            .appendPath(tmdbId.toString())
+            .appendQueryParameter("api_key", apiKey)
+            .appendQueryParameter("language", Locale.getDefault().toLanguageTag())
+            .build()
+        requestJson(url).toCandidate(kind)
+    }
+
+    override suspend fun episodeMetadata(
+        showId: Int,
+        seasonNumber: Int,
+    ): Map<Int, TmdbEpisodeMetadata> = withContext(Dispatchers.IO) {
+        requireApiKey()
+        val url = Uri.parse("https://api.themoviedb.org/3/tv")
+            .buildUpon()
+            .appendPath(showId.toString())
+            .appendPath("season")
+            .appendPath(seasonNumber.toString())
+            .appendQueryParameter("api_key", apiKey)
+            .appendQueryParameter("language", Locale.getDefault().toLanguageTag())
+            .build()
+        val connection = URL(url.toString()).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 20_000
+            connection.requestMethod = "GET"
+            connection.setRequestProperty("Accept", "application/json")
+            val status = connection.responseCode
+            if (status !in 200..299) throw java.io.IOException("TMDB episode metadata request failed (HTTP $status).")
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            parseTmdbEpisodeMetadata(body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun requireApiKey() {
+        require(apiKey.isNotBlank()) { "TMDB is not configured in this build." }
+    }
+
+    private fun requestJson(url: Uri): JSONObject {
         val connection = URL(url.toString()).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 15_000
@@ -138,66 +226,24 @@ class HttpTmdbClient(
                     else -> "TMDB request failed (HTTP $status)."
                 }
             }
-            val results = JSONObject(body).optJSONArray("results") ?: return@withContext emptyList()
-            (0 until results.length()).mapNotNull { index ->
-                val item = results.optJSONObject(index) ?: return@mapNotNull null
-                val date = item.optString(if (kind == MediaKind.MOVIE) "release_date" else "first_air_date")
-                    .takeIf(String::isNotBlank)
-                TmdbCandidate(
-                    id = item.optInt("id").takeIf { it > 0 } ?: return@mapNotNull null,
-                    title = item.optString(if (kind == MediaKind.MOVIE) "title" else "name"),
-                    year = date?.take(4)?.toIntOrNull(),
-                    overview = item.optString("overview").takeIf(String::isNotBlank),
-                    posterPath = item.optString("poster_path").takeIf(String::isNotBlank),
-                    backdropPath = item.optString("backdrop_path").takeIf(String::isNotBlank),
-                    releaseDate = date,
-                )
-            }
+            return JSONObject(body)
         } finally {
             connection.disconnect()
         }
     }
 
-    override suspend fun episodeStills(
-        showId: Int,
-        seasonNumber: Int,
-    ): Map<Int, String> = withContext(Dispatchers.IO) {
-        requireApiKey()
-        val url = Uri.parse("https://api.themoviedb.org/3/tv")
-            .buildUpon()
-            .appendPath(showId.toString())
-            .appendPath("season")
-            .appendPath(seasonNumber.toString())
-            .appendQueryParameter("api_key", apiKey)
-            .appendQueryParameter("language", Locale.getDefault().toLanguageTag())
-            .build()
-        val connection = URL(url.toString()).openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 20_000
-            connection.requestMethod = "GET"
-            connection.setRequestProperty("Accept", "application/json")
-            val status = connection.responseCode
-            if (status !in 200..299) {
-                throw java.io.IOException("TMDB episode artwork request failed (HTTP $status).")
-            }
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val episodes = JSONObject(body).optJSONArray("episodes") ?: return@withContext emptyMap()
-            buildMap {
-                for (index in 0 until episodes.length()) {
-                    val episode = episodes.optJSONObject(index) ?: continue
-                    val number = episode.optInt("episode_number").takeIf { it > 0 } ?: continue
-                    val stillPath = episode.optString("still_path").takeIf(String::isNotBlank) ?: continue
-                    put(number, stillPath)
-                }
-            }
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun requireApiKey() {
-        require(apiKey.isNotBlank()) { "TMDB is not configured in this build." }
+    private fun JSONObject.toCandidate(kind: MediaKind): TmdbCandidate? {
+        val date = optString(if (kind == MediaKind.MOVIE) "release_date" else "first_air_date")
+            .takeIf(String::isNotBlank)
+        return TmdbCandidate(
+            id = optInt("id").takeIf { it > 0 } ?: return null,
+            title = optString(if (kind == MediaKind.MOVIE) "title" else "name"),
+            year = date?.take(4)?.toIntOrNull(),
+            overview = optString("overview").takeIf(String::isNotBlank),
+            posterPath = optString("poster_path").takeIf(String::isNotBlank),
+            backdropPath = optString("backdrop_path").takeIf(String::isNotBlank),
+            releaseDate = date,
+        )
     }
 }
 
@@ -327,6 +373,7 @@ class MetadataRepository(
                     year = it.firstAirDate?.take(4)?.toIntOrNull(),
                 )
             }
+
         val pending = pendingMovies + pendingShows
         val reviews = mutableListOf<MetadataReviewItem>()
         val candidatesByQuery = mutableMapOf<String, List<TmdbCandidate>>()
@@ -336,6 +383,7 @@ class MetadataRepository(
         var ambiguous = 0
         var failedRequests = 0
         var firstFailure: String? = null
+        val episodeMetadataCache = mutableMapOf<Pair<Int, Int>, Map<Int, TmdbEpisodeMetadata>>()
 
         fun report(currentTitle: String?) {
             onProgress(
@@ -374,7 +422,7 @@ class MetadataRepository(
                         identified++
                         if (lookup.kind == MediaKind.TV_EPISODE) {
                             try {
-                                refreshEpisodeStills(lookup.localId)
+                                refreshEpisodeMetadata(lookup.localId, episodeMetadataCache)
                             } catch (error: CancellationException) {
                                 throw error
                             } catch (error: Exception) {
@@ -418,6 +466,109 @@ class MetadataRepository(
         )
     }
 
+    suspend fun refreshStaleLibraryMetadata(
+        onProgress: (MetadataRefreshProgress) -> Unit,
+    ): MetadataRefreshResult {
+        data class RefreshTarget(
+            val kind: MediaKind,
+            val tmdbId: Int,
+            val title: String,
+            val movies: List<Movie> = emptyList(),
+            val shows: List<TvShow> = emptyList(),
+        )
+
+        val availableFileIds = database.mediaFileDao().getAvailable().mapTo(hashSetOf()) { it.id }
+        val staleMovies = database.movieDao().getAll()
+            .filter { it.tmdbId != null && it.mediaFileId in availableFileIds }
+            .groupBy { it.tmdbId!! }
+            .mapNotNull { (tmdbId, movies) ->
+                if (movies.none { it.metadataUpdatedAt.isStale() }) return@mapNotNull null
+                RefreshTarget(MediaKind.MOVIE, tmdbId, movies.first().title, movies = movies)
+            }
+
+        val availableEpisodesByShow = database.episodeDao().getAll()
+            .filter { it.mediaFileId in availableFileIds }
+            .groupBy { it.tvShowId }
+        val availableShowIds = availableEpisodesByShow.keys
+        val staleShows = database.tvShowDao().getAll()
+            .filter { it.tmdbId != null && it.id in availableShowIds }
+            .groupBy { it.tmdbId!! }
+            .mapNotNull { (tmdbId, shows) ->
+                val metadataMissing = shows.any { show ->
+                    availableEpisodesByShow[show.id].orEmpty().any { it.title.isNullOrBlank() }
+                }
+                if (!metadataMissing && shows.none { it.metadataUpdatedAt.isStale() }) return@mapNotNull null
+                RefreshTarget(MediaKind.TV_EPISODE, tmdbId, shows.first().title, shows = shows)
+            }
+
+        val targets = staleMovies + staleShows
+        var processed = 0
+        var refreshed = 0
+        var failedRequests = 0
+        var firstFailure: String? = null
+        val episodeMetadataCache = mutableMapOf<Pair<Int, Int>, Map<Int, TmdbEpisodeMetadata>>()
+
+        fun report(currentTitle: String?) {
+            onProgress(MetadataRefreshProgress(processed, targets.size, currentTitle))
+        }
+
+        report(targets.firstOrNull()?.title)
+        targets.forEach { target ->
+            try {
+                val candidate = tmdbRequestMutex.withLock {
+                    limitedRequest { client.details(target.tmdbId, target.kind) }
+                }
+                when (target.kind) {
+                    MediaKind.MOVIE -> target.movies.forEach { movie ->
+                        database.movieDao().update(
+                            movie.copy(
+                                overview = candidate?.overview ?: movie.overview,
+                                posterPath = candidate?.posterPath ?: movie.posterPath,
+                                backdropPath = candidate?.backdropPath ?: movie.backdropPath,
+                                releaseDate = candidate?.releaseDate ?: movie.releaseDate,
+                                metadataUpdatedAt = now(),
+                            ),
+                        )
+                    }
+                    MediaKind.TV_EPISODE -> target.shows.forEach { show ->
+                        database.tvShowDao().update(
+                            show.copy(
+                                overview = candidate?.overview ?: show.overview,
+                                posterPath = candidate?.posterPath ?: show.posterPath,
+                                backdropPath = candidate?.backdropPath ?: show.backdropPath,
+                                firstAirDate = candidate?.releaseDate ?: show.firstAirDate,
+                                metadataUpdatedAt = now(),
+                            ),
+                        )
+                        try {
+                            refreshEpisodeMetadata(show.id, episodeMetadataCache)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            failedRequests++
+                            if (firstFailure == null) {
+                                firstFailure = error.message ?: "Could not refresh episode artwork."
+                            }
+                        }
+                    }
+                    MediaKind.UNKNOWN -> Unit
+                }
+                refreshed++
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                failedRequests++
+                if (firstFailure == null) {
+                    firstFailure = error.message ?: "Could not refresh TMDB metadata."
+                }
+            }
+            processed++
+            report(targets.getOrNull(processed)?.title)
+        }
+
+        return MetadataRefreshResult(processed, targets.size, refreshed, failedRequests, firstFailure)
+    }
+
     suspend fun identifyReviewItem(item: MetadataReviewItem, candidate: TmdbCandidate): Boolean =
         when (item.kind) {
             MediaKind.MOVIE -> identifyUnmatchedMovie(item.localId, candidate)
@@ -425,22 +576,35 @@ class MetadataRepository(
             MediaKind.UNKNOWN -> false
         }
 
-    suspend fun refreshEpisodeStills(showId: Long) {
+    suspend fun refreshEpisodeMetadata(showId: Long) {
+        refreshEpisodeMetadata(showId, null)
+    }
+
+    private suspend fun refreshEpisodeMetadata(
+        showId: Long,
+        cache: MutableMap<Pair<Int, Int>, Map<Int, TmdbEpisodeMetadata>>?,
+    ) {
         val show = database.tvShowDao().findById(showId) ?: return
         val tmdbId = show.tmdbId ?: return
         val seasons = database.seasonDao().getForShow(showId)
         seasons.forEach { season ->
-            val stills = tmdbRequestMutex.withLock {
-                limitedRequest { client.episodeStills(tmdbId, season.seasonNumber) }
-            }
+            val cacheKey = tmdbId to season.seasonNumber
+            val metadataByEpisode = cache?.get(cacheKey) ?: tmdbRequestMutex.withLock {
+                limitedRequest { client.episodeMetadata(tmdbId, season.seasonNumber) }
+            }.also { cache?.put(cacheKey, it) }
             database.episodeDao().getForSeason(season.id).forEach { episode ->
-                val stillPath = stills[episode.episodeNumber] ?: return@forEach
-                if (episode.stillPath != stillPath) {
-                    database.episodeDao().update(episode.copy(stillPath = stillPath))
+                val metadata = metadataByEpisode[episode.episodeNumber] ?: return@forEach
+                val title = metadata.title ?: episode.title
+                val stillPath = metadata.stillPath ?: episode.stillPath
+                if (episode.title != title || episode.stillPath != stillPath) {
+                    database.episodeDao().update(episode.copy(title = title, stillPath = stillPath))
                 }
             }
         }
     }
+
+    private fun Long?.isStale(): Boolean =
+        this == null || now() - this >= cacheLifetimeMs
 
     private fun encodeCandidates(items: List<TmdbCandidate>): String =
         JSONObject().put("results", org.json.JSONArray().apply {

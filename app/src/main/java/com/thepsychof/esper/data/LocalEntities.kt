@@ -154,6 +154,16 @@ data class PlaybackStatus(
     val updatedAt: Long,
 )
 
+// Keep event history if a file is removed from the local library.
+@Entity(indices = [Index("mediaFileId"), Index("watchedAtUtcMs")])
+data class WatchEvent(
+    @PrimaryKey val eventId: String,
+    val mediaFileId: Long,
+    val watchedAtUtcMs: Long?,
+    val createdAt: Long,
+    val source: String,
+)
+
 @Entity(
     indices = [
         Index("entityType"),

@@ -1,0 +1,11 @@
+<!-- Adapted from VLC for Android, application/resources/src/main/res/drawable/ic_player_next.xml at b34e21fb6bbbcd6afab04f4388b260b1e943d37d.
+     Copyright 2020 VLC authors and VideoLAN. GPL-2.0-or-later. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z" />
+</vector>

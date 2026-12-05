@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -44,6 +46,7 @@ import com.thepsychof.esper.data.BrowseEntry
 import com.thepsychof.esper.data.localEpisodesByShow
 import com.thepsychof.esper.data.MediaFile
 import com.thepsychof.esper.data.WatchState
+import com.thepsychof.esper.ui.AppRefreshViewModel
 import com.thepsychof.esper.ui.BrowseViewModel
 import com.thepsychof.esper.ui.PlaybackStatusViewModel
 import com.thepsychof.esper.ui.components.ContentHeading
@@ -69,6 +72,7 @@ private enum class MovieSort(val label: String) {
 @Composable
 fun MediaBrowseScreen(
     section: BrowseSection,
+    appRefreshViewModel: AppRefreshViewModel,
     onPlay: (MediaFile) -> Unit,
     onOpenVideo: (() -> Unit)? = null,
     onOpenDetails: (Long) -> Unit = {},
@@ -79,8 +83,7 @@ fun MediaBrowseScreen(
     val candidates by viewModel.candidates.collectAsStateWithLifecycle()
     val loadingKey by viewModel.loadingKey.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
-    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
-    val refreshError by viewModel.refreshError.collectAsStateWithLifecycle()
+    val refreshState by appRefreshViewModel.state.collectAsStateWithLifecycle()
     val movies = entries.filter { it.movie != null }
     val showEpisodes = entries.filter { it.show != null && it.episode != null }
     val shows = showEpisodes.distinctBy { it.show?.id }
@@ -90,9 +93,9 @@ fun MediaBrowseScreen(
         BrowseSection.HOME -> HomeCinemaScreen(
             entries = entries,
             unknown = unknown,
-            error = error ?: refreshError,
-            refreshing = refreshing,
-            onRefresh = viewModel::refresh,
+            error = error ?: refreshState.error,
+            refreshing = refreshState.running,
+            onRefresh = appRefreshViewModel::refresh,
             onPlay = onPlay,
             onOpenVideo = onOpenVideo,
             onOpenDetails = onOpenDetails,
@@ -101,15 +104,17 @@ fun MediaBrowseScreen(
             entries = movies,
             onOpenDetails = onOpenDetails,
             viewModel = viewModel,
-            refreshing = refreshing,
-            refreshError = refreshError,
+            refreshing = refreshState.running,
+            refreshError = refreshState.error,
+            onRefresh = appRefreshViewModel::refresh,
         )
         BrowseSection.SHOWS -> ShowBrowseScreen(
             entries = showEpisodes,
             onOpenDetails = onOpenDetails,
             viewModel = viewModel,
-            refreshing = refreshing,
-            refreshError = refreshError,
+            refreshing = refreshState.running,
+            refreshError = refreshState.error,
+            onRefresh = appRefreshViewModel::refresh,
         )
         BrowseSection.UNKNOWN -> UnknownBrowseScreen(
             entries = unknown,
@@ -118,9 +123,9 @@ fun MediaBrowseScreen(
             onChoose = viewModel::choose,
             candidates = candidates,
             loadingKey = loadingKey,
-            error = error ?: refreshError,
-            refreshing = refreshing,
-            onRefresh = viewModel::refresh,
+            error = error ?: refreshState.error,
+            refreshing = refreshState.running,
+            onRefresh = appRefreshViewModel::refresh,
         )
     }
 }
@@ -144,7 +149,6 @@ private fun HomeCinemaScreen(
     val watched = entries.filter { it.status?.isWatched == true }.sortedByDescending { it.status?.updatedAt }.take(12)
     val movies = entries.filter { it.movie != null }
     val shows = entries.filter { it.show != null }.distinctBy { it.show?.id }
-    val recommendations = movies.filter { it.status?.isWatched != true }.take(12)
 
     NeonPullToRefreshBox(
         isRefreshing = refreshing,
@@ -170,7 +174,14 @@ private fun HomeCinemaScreen(
                     )
                 }
                 if (onOpenVideo != null) {
-                    OutlinedButton(onClick = onOpenVideo) { Text("Open video") }
+                    OutlinedButton(onClick = onOpenVideo) {
+                        EsperIcon(
+                            EsperGlyph.ADD,
+                            "Open video",
+                            Modifier.size(18.dp),
+                            MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
         }
@@ -187,19 +198,25 @@ private fun HomeCinemaScreen(
                     featured.show != null -> ArtworkRequests.showBackdrop(featured.show, featured.file.id)
                     else -> ArtworkRequests.local(title, TitleCardLayout.LANDSCAPE)
                 }
-                HeroBanner(
-                    artwork = artwork,
-                    eyebrow = when {
-                        (featured.status?.positionMs ?: 0) > 0 -> "Continue your story"
-                        featured.movie?.year != null -> "Movie · ${featured.movie.year}"
-                        featured.show?.firstAirDate != null -> "Series · ${featured.show.firstAirDate.take(4)}"
-                        else -> "From your library"
-                    },
-                    title = title,
-                    description = detail,
-                    onPlay = { onPlay(featured.file) },
-                    onDetails = { onOpenDetails(featured.file.id) },
-                )
+                Box(
+                    Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    HeroBanner(
+                        artwork = artwork,
+                        eyebrow = when {
+                            (featured.status?.positionMs ?: 0) > 0 -> "Continue your story"
+                            featured.movie?.year != null -> "Movie · ${featured.movie.year}"
+                            featured.show?.firstAirDate != null -> "Series · ${featured.show.firstAirDate.take(4)}"
+                            else -> "From your library"
+                        },
+                        title = title,
+                        description = detail,
+                        onPlay = { onPlay(featured.file) },
+                        onDetails = { onOpenDetails(featured.file.id) },
+                        modifier = Modifier.widthIn(max = 1000.dp).fillMaxWidth(),
+                    )
+                }
             }
         } else {
             item {
@@ -235,11 +252,7 @@ private fun HomeCinemaScreen(
         }
         if (recent.isNotEmpty()) {
             item { ContentHeading("Recently added", trailing = "Your local library") }
-            item { MediaRow(recent, onOpenDetails) }
-        }
-        if (recommendations.isNotEmpty()) {
-            item { ContentHeading("Recommended for you", trailing = "Picked from your movies") }
-            item { PosterRow(recommendations, onOpenDetails) }
+            item { HomeMediaRow(recent, onOpenDetails, onPlay) }
         }
         if (movies.isNotEmpty()) {
             item { ContentHeading("Your movies", trailing = "${movies.size} titles") }
@@ -251,7 +264,7 @@ private fun HomeCinemaScreen(
         }
         if (watched.isNotEmpty()) {
             item { ContentHeading("Recently watched") }
-            item { PosterRow(watched, onOpenDetails) }
+            item { HomeMediaRow(watched, onOpenDetails, onPlay) }
         }
         if (unknown.isNotEmpty()) {
             item { ContentHeading("Needs identification", trailing = "${unknown.size} files") }
@@ -277,6 +290,7 @@ private fun MovieBrowseScreen(
     viewModel: BrowseViewModel,
     refreshing: Boolean,
     refreshError: String?,
+    onRefresh: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(MovieSort.RECENTLY_ADDED) }
@@ -297,7 +311,7 @@ private fun MovieBrowseScreen(
     }
     NeonPullToRefreshBox(
         isRefreshing = refreshing,
-        onRefresh = viewModel::refresh,
+        onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyVerticalGrid(
@@ -413,6 +427,7 @@ private fun ShowBrowseScreen(
     viewModel: BrowseViewModel,
     refreshing: Boolean,
     refreshError: String?,
+    onRefresh: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     val episodesByShow = remember(entries) { localEpisodesByShow(entries) }
@@ -420,7 +435,7 @@ private fun ShowBrowseScreen(
     val filtered = shows.filter { it.show?.title?.contains(query, ignoreCase = true) == true }
     NeonPullToRefreshBox(
         isRefreshing = refreshing,
-        onRefresh = viewModel::refresh,
+        onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyVerticalGrid(
@@ -616,6 +631,31 @@ private fun MediaRow(
 }
 
 @Composable
+private fun HomeMediaRow(
+    entries: List<BrowseEntry>,
+    onOpenDetails: (Long) -> Unit,
+    onPlay: (MediaFile) -> Unit,
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        items(entries, key = { "home-media-row-${it.file.id}" }) { entry ->
+            PosterCard(
+                title = homeEntryTitle(entry),
+                subtitle = homeEntrySubtitle(entry),
+                artwork = homeEntryArtwork(entry),
+                watched = entry.status?.isWatched == true,
+                progress = entry.status?.takeIf { !it.isWatched && it.positionMs > 0 }?.let {
+                    if (it.durationMs > 0) it.positionMs.toFloat() / it.durationMs else 0.06f
+                },
+                onClick = { openHomeBrowseEntry(entry, onPlay, onOpenDetails) },
+                accessibilityLabel = entry.episode?.let {
+                    "Play ${homeEntryTitle(entry)} from ${entry.show?.title ?: "TV show"}"
+                },
+            )
+        }
+    }
+}
+
+@Composable
 private fun PosterRow(
     entries: List<BrowseEntry>,
     onOpenDetails: (Long) -> Unit,
@@ -651,6 +691,44 @@ private fun BrowseEntry.statusLabel(): String = when {
     status?.isWatched == true -> "Watched"
     status != null -> "Continue watching"
     else -> "Not watched"
+}
+
+internal fun homeEntryTitle(entry: BrowseEntry): String = when {
+    entry.episode != null -> entry.episode.title?.takeIf(String::isNotBlank)
+        ?: "Episode ${entry.episode.episodeNumber.toString().padStart(2, '0')}"
+    entry.movie != null -> entry.movie.title
+    entry.show != null -> entry.show.title
+    else -> entry.file.displayName.substringBeforeLast('.')
+}
+
+internal fun homeEntrySubtitle(entry: BrowseEntry): String = when {
+    entry.episode != null -> buildString {
+        append(entry.show?.title ?: "TV show")
+        append(" · S")
+        append(entry.season?.seasonNumber?.toString()?.padStart(2, '0') ?: "??")
+        append(" E")
+        append(entry.episode.episodeNumber.toString().padStart(2, '0'))
+    }
+    entry.movie != null -> entry.movie.year?.toString() ?: entry.statusLabel()
+    else -> entry.statusLabel()
+}
+
+internal fun homeEntryArtwork(entry: BrowseEntry): ArtworkRequest = when {
+    entry.episode != null -> ArtworkRequests.episode(
+        entry.episode,
+        entry.show?.title ?: homeEntryTitle(entry),
+    )
+    entry.movie != null -> ArtworkRequests.moviePoster(entry.movie)
+    entry.show != null -> ArtworkRequests.showPoster(entry.show, entry.file.id)
+    else -> ArtworkRequests.local(entry.file.displayName.substringBeforeLast('.'))
+}
+
+internal fun openHomeBrowseEntry(
+    entry: BrowseEntry,
+    onPlay: (MediaFile) -> Unit,
+    onOpenDetails: (Long) -> Unit,
+) {
+    if (entry.episode != null) onPlay(entry.file) else onOpenDetails(entry.file.id)
 }
 
 private fun BrowseEntry.posterArtwork(): ArtworkRequest = when {

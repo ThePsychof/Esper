@@ -1,9 +1,14 @@
 package com.thepsychof.esper.ui.screens
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -26,28 +32,34 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.thepsychof.esper.data.TraktMovieSyncItem
-import com.thepsychof.esper.data.TraktMovieSyncState
-import com.thepsychof.esper.data.traktIdentifiers
+import com.thepsychof.esper.data.TraktEventSyncState
+import com.thepsychof.esper.data.TraktWatchEventItem
+import com.thepsychof.esper.data.WatchTimestamp
 import com.thepsychof.esper.ui.SyncViewModel
 import com.thepsychof.esper.ui.components.ArtworkImage
 import com.thepsychof.esper.ui.components.ArtworkRequests
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.theme.EsperColors
-import java.text.DateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 @Composable
 fun SyncScreen(
@@ -57,7 +69,8 @@ fun SyncScreen(
     viewModel: SyncViewModel = viewModel(),
 ) {
     val overview by viewModel.overview.collectAsStateWithLifecycle()
-    val selectedMovieIds by viewModel.selectedMovieIds.collectAsStateWithLifecycle()
+    val selectedEventIds by viewModel.selectedEventIds.collectAsStateWithLifecycle()
+    val deletingEventId by viewModel.deletingEventId.collectAsStateWithLifecycle()
     val connected by viewModel.connected.collectAsStateWithLifecycle()
     val username by viewModel.username.collectAsStateWithLifecycle()
     val connecting by viewModel.connecting.collectAsStateWithLifecycle()
@@ -67,6 +80,8 @@ fun SyncScreen(
     val currentTitle by viewModel.currentTitle.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var pendingDeletion by remember { mutableStateOf<TraktWatchEventItem?>(null) }
 
     LaunchedEffect(authorizationCallback) {
         authorizationCallback?.let {
@@ -129,13 +144,13 @@ fun SyncScreen(
                     ) {
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
-                                "Completed movies",
+                                "Watch events",
                                 style = MaterialTheme.typography.titleMedium,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                "Select completed movies with a TMDB, IMDb, or Trakt ID.",
+                                "Select individual movie or episode viewings. Each event keeps its own date and sync status.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = EsperColors.Muted,
                                 maxLines = 3,
@@ -143,8 +158,9 @@ fun SyncScreen(
                             )
                         }
                         Button(
-                            onClick = viewModel::syncMovies,
-                            enabled = connected && selectedMovieIds.isNotEmpty() && !syncing && !connecting,
+                            onClick = viewModel::syncSelectedEvents,
+                            enabled = connected && selectedEventIds.isNotEmpty() &&
+                                !syncing && !connecting && deletingEventId == null,
                             colors = ButtonDefaults.buttonColors(containerColor = EsperColors.Cyan),
                         ) {
                             if (syncing) {
@@ -166,22 +182,19 @@ fun SyncScreen(
                             trackColor = EsperColors.BackgroundElevated,
                         )
                         Text(
-                            if (total == 0) "Preparing completed movies…"
+                            if (total == 0) "Preparing watch events…"
                             else "$processed of $total processed${currentTitle?.let { " · $it" } ?: ""}",
                             style = MaterialTheme.typography.bodySmall,
                             color = EsperColors.Muted,
                         )
                     }
                     Text(
-                        "Last sync · ${overview.lastSyncAt?.let {
-                            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it))
-                        } ?: "Never"}",
+                        "Last sync · ${overview.lastSyncAt?.let(WatchTimestamp::formatLocal) ?: "Never"}",
                         style = MaterialTheme.typography.labelMedium,
                         color = EsperColors.Muted,
                     )
-                    val selectableCount = overview.movies.count {
-                        (it.state == TraktMovieSyncState.PENDING || it.state == TraktMovieSyncState.FAILED) &&
-                            it.movie.traktIdentifiers().isNotEmpty
+                    val selectableCount = overview.events.count {
+                        it.state.canSelectForSync
                     }
                     if (selectableCount > 0) {
                         Row(
@@ -190,24 +203,32 @@ fun SyncScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                "${selectedMovieIds.size} selected",
+                                "${selectedEventIds.size} selected",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = EsperColors.Muted,
                             )
                             OutlinedButton(
-                                onClick = { viewModel.selectAllMovies(selectedMovieIds.size != selectableCount) },
+                                onClick = { viewModel.selectAllEvents(selectedEventIds.size != selectableCount) },
                                 enabled = !syncing,
                             ) {
                                 Text(
-                                    if (selectedMovieIds.size == selectableCount) "Deselect all" else "Select all",
+                                    if (selectedEventIds.size == selectableCount) "Deselect all" else "Select all",
                                 )
                             }
                         }
                     }
                     if (overview.needsIdentificationCount > 0) {
                         Text(
-                            "${overview.needsIdentificationCount} completed " +
-                                "movie${if (overview.needsIdentificationCount == 1) "" else "s"} need a valid movie ID.",
+                            "${overview.needsIdentificationCount} event${if (overview.needsIdentificationCount == 1) "" else "s"} " +
+                                "need valid movie or show identifiers.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = EsperColors.Violet,
+                        )
+                    }
+                    if (overview.needsTimestampCount > 0) {
+                        Text(
+                            "${overview.needsTimestampCount} event${if (overview.needsTimestampCount == 1) "" else "s"} " +
+                                "need a valid watch date and time before syncing.",
                             style = MaterialTheme.typography.bodySmall,
                             color = EsperColors.Violet,
                         )
@@ -217,7 +238,7 @@ fun SyncScreen(
                 }
             }
         }
-        if (overview.movies.isEmpty()) {
+        if (overview.events.isEmpty()) {
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -227,10 +248,10 @@ fun SyncScreen(
                         Modifier.fillMaxWidth().padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text("No completed movies yet", style = MaterialTheme.typography.titleMedium)
+                        Text("No watch events yet", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Movies marked finished in your local library will appear here. Unwatched items, " +
-                                "active playback, and TV episodes are not included.",
+                            "Events are recorded when playback completes or when you explicitly mark an item watched. " +
+                                "Movies and each TV episode appear as separate viewings.",
                             style = MaterialTheme.typography.bodySmall,
                             color = EsperColors.Muted,
                         )
@@ -238,14 +259,59 @@ fun SyncScreen(
                 }
             }
         } else {
-            items(overview.movies, key = { "trakt-movie-${it.movie.mediaFileId}" }) { item ->
-                TraktMovieRow(
+            items(overview.events, key = { it.event.eventId }) { item ->
+                TraktWatchEventRow(
                     item = item,
-                    selected = item.movie.mediaFileId in selectedMovieIds,
-                    onSelectedChange = { viewModel.setMovieSelected(item.movie.mediaFileId, it) },
+                    selected = item.event.eventId in selectedEventIds,
+                    onSelectedChange = { viewModel.setEventSelected(item.event.eventId, it) },
+                    deleteEnabled = !syncing && deletingEventId == null,
+                    onDelete = { pendingDeletion = item },
+                    onEditTime = {
+                        showWatchTimePicker(context, item.event.watchedAtUtcMs) { watchedAtUtcMs ->
+                            viewModel.updateWatchEventTimestamp(item.event.eventId, watchedAtUtcMs)
+                        }
+                    },
                 )
             }
         }
+
+    }
+
+    pendingDeletion?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletion = null },
+            title = { Text("Delete completed viewing?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(item.title, fontWeight = FontWeight.SemiBold)
+                    item.subtitle?.let {
+                        Text(it, color = EsperColors.Muted)
+                    }
+                    Text(
+                        item.event.watchedAtUtcMs?.let {
+                            "Watched · ${WatchTimestamp.formatLocal(it)}"
+                        } ?: "Watch time not set",
+                        color = EsperColors.Muted,
+                    )
+                    Text("This removes only this viewing from local history.")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeletion = null
+                        viewModel.deleteWatchEvent(item.event.eventId)
+                    },
+                ) {
+                    Text("Delete", color = EsperColors.Error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeletion = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 
@@ -312,7 +378,7 @@ private fun TraktAccountCard(
                     }
                     Text(if (connecting) "Waiting for Trakt" else "Connect Trakt", color = EsperColors.Background)
                 }
-                if (!callbackReady && callbackIssue != null) {
+                if (callbackIssue != null) {
                     Text(
                         callbackIssue,
                         style = MaterialTheme.typography.bodySmall,
@@ -325,13 +391,16 @@ private fun TraktAccountCard(
 }
 
 @Composable
-private fun TraktMovieRow(
-    item: TraktMovieSyncItem,
+@OptIn(ExperimentalLayoutApi::class)
+private fun TraktWatchEventRow(
+    item: TraktWatchEventItem,
     selected: Boolean,
+    deleteEnabled: Boolean,
     onSelectedChange: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+    onEditTime: () -> Unit,
 ) {
-    val canSelect = (item.state == TraktMovieSyncState.PENDING || item.state == TraktMovieSyncState.FAILED) &&
-        item.movie.traktIdentifiers().isNotEmpty
+    val canSelect = item.state.canSelectForSync
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
@@ -342,8 +411,12 @@ private fun TraktMovieRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ArtworkImage(
-                request = ArtworkRequests.moviePoster(item.movie),
-                contentDescription = "${item.movie.title} poster",
+                request = when {
+                    item.episode != null -> ArtworkRequests.episode(item.episode, item.show?.title ?: item.title)
+                    item.movie != null -> ArtworkRequests.moviePoster(item.movie)
+                    else -> ArtworkRequests.local(item.title)
+                },
+                contentDescription = "${item.title} artwork",
                 modifier = Modifier.width(62.dp).height(92.dp).clip(RoundedCornerShape(10.dp)),
             )
             Column(
@@ -351,28 +424,49 @@ private fun TraktMovieRow(
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text(
-                    item.movie.title,
+                    item.title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                item.movie.year?.let {
-                    Text(it.toString(), style = MaterialTheme.typography.bodySmall, color = EsperColors.Muted)
+                item.subtitle?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = EsperColors.Muted)
                 }
-                Text("Local status · Completed", style = MaterialTheme.typography.labelSmall, color = EsperColors.Muted)
+                Text(
+                    item.event.watchedAtUtcMs?.let(WatchTimestamp::formatLocal) ?: "Watch time required",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = EsperColors.Muted,
+                )
                 Text(
                     "Trakt · ${item.state.label}",
                     style = MaterialTheme.typography.labelMedium,
                     color = item.state.color,
                 )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    TextButton(
+                        onClick = onEditTime,
+                        enabled = item.state != TraktEventSyncState.SYNCED,
+                    ) {
+                        Text(if (item.event.watchedAtUtcMs == null) "Set time" else "Edit time")
+                    }
+                    TextButton(
+                        onClick = onDelete,
+                        enabled = deleteEnabled,
+                    ) {
+                        Text("Delete", color = EsperColors.Error)
+                    }
+                }
             }
             if (canSelect) {
                 Checkbox(
                     checked = selected,
                     onCheckedChange = onSelectedChange,
                 )
-            } else if (item.state == TraktMovieSyncState.SYNCED) {
+            } else if (item.state == TraktEventSyncState.SYNCED) {
                 Box(Modifier.padding(end = 4.dp), contentAlignment = Alignment.Center) {
                     EsperIcon(EsperGlyph.CHECK, "Synced", Modifier.size(20.dp), EsperColors.Cyan)
                 }
@@ -409,18 +503,57 @@ private fun SyncStatCard(
     }
 }
 
-private val TraktMovieSyncState.label: String
+private val TraktEventSyncState.label: String
     get() = when (this) {
-        TraktMovieSyncState.PENDING -> "Pending"
-        TraktMovieSyncState.SYNCED -> "Synced"
-        TraktMovieSyncState.FAILED -> "Failed · retry available"
-        TraktMovieSyncState.NEEDS_IDENTIFICATION -> "Needs identification"
+        TraktEventSyncState.PENDING -> "Pending"
+        TraktEventSyncState.SYNCED -> "Synced"
+        TraktEventSyncState.FAILED -> "Failed · retry available"
+        TraktEventSyncState.NEEDS_IDENTIFICATION -> "Needs identification"
+        TraktEventSyncState.NEEDS_TIMESTAMP -> "Needs watch time"
     }
 
-private val TraktMovieSyncState.color
+private val TraktEventSyncState.color
     get() = when (this) {
-        TraktMovieSyncState.PENDING -> EsperColors.Violet
-        TraktMovieSyncState.SYNCED -> EsperColors.Cyan
-        TraktMovieSyncState.FAILED -> EsperColors.Error
-        TraktMovieSyncState.NEEDS_IDENTIFICATION -> EsperColors.Muted
+        TraktEventSyncState.PENDING -> EsperColors.Violet
+        TraktEventSyncState.SYNCED -> EsperColors.Cyan
+        TraktEventSyncState.FAILED -> EsperColors.Error
+        TraktEventSyncState.NEEDS_IDENTIFICATION,
+        TraktEventSyncState.NEEDS_TIMESTAMP -> EsperColors.Muted
     }
+
+private fun showWatchTimePicker(
+    context: Context,
+    currentUtcMs: Long?,
+    onSelected: (Long) -> Unit,
+) {
+    val zoneId = ZoneId.systemDefault()
+    val initial = currentUtcMs?.let {
+        Instant.ofEpochMilli(it).atZone(zoneId).toLocalDateTime()
+    } ?: LocalDateTime.now(zoneId)
+    DatePickerDialog(
+        context,
+        { _, year, month, dayOfMonth ->
+            TimePickerDialog(
+                context,
+                { _, hourOfDay, minute ->
+                    val localDateTime = LocalDateTime.of(
+                        year,
+                        month + 1,
+                        dayOfMonth,
+                        hourOfDay,
+                        minute,
+                    )
+                    onSelected(WatchTimestamp.fromLocalDateTime(localDateTime, zoneId))
+                },
+                initial.hour,
+                initial.minute,
+                android.text.format.DateFormat.is24HourFormat(context),
+            ).show()
+        },
+        initial.year,
+        initial.monthValue - 1,
+        initial.dayOfMonth,
+    ).apply {
+        datePicker.maxDate = System.currentTimeMillis()
+    }.show()
+}

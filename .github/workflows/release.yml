@@ -59,11 +59,16 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         shell: bash
         run: |
           set -euo pipefail
           if [[ -z "$KEYSTORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
             echo "::error::KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD repository secrets are required."
+            exit 1
+          fi
+          if [[ -z "$TMDB_API_KEY" ]]; then
+            echo "::error::The TMDB_API_KEY repository secret is required."
             exit 1
           fi
           chmod +x gradlew

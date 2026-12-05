@@ -133,6 +133,28 @@
         line-height: 1.65;
       }
 
+      .return-button {
+        min-height: 48px;
+        margin-top: 24px;
+        padding: 0 24px;
+        border: 0;
+        border-radius: 999px;
+        color: #080b12;
+        background: #00e5ff;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .return-button:focus-visible {
+        outline: 3px solid #f3f6fb;
+        outline-offset: 3px;
+      }
+
+      .return-button[hidden] {
+        display: none;
+      }
+
       @keyframes spin {
         to {
           transform: rotate(360deg);
@@ -162,6 +184,7 @@
       <p class="message" id="message" aria-live="polite">
         Please wait while Esper checks the Trakt authorization response.
       </p>
+      <button class="return-button" id="return" type="button" hidden>Return to Esper</button>
       <noscript>
         <p class="message">Return to Esper to finish connecting Trakt. If the connection did not complete, start again from Sync in Esper.</p>
       </noscript>
@@ -172,34 +195,55 @@
           const parameters = new URLSearchParams(window.location.search);
           const codes = parameters.getAll("code");
           const states = parameters.getAll("state");
+          const errors = parameters.getAll("error");
           return {
+            code: codes[0] || "",
+            state: states[0] || "",
+            error: errors[0] || "",
             hasCode: codes.length === 1 &&
               codes[0].length > 0 &&
               codes[0].length <= 4096 &&
               codes[0] === codes[0].trim() &&
               !/\s/.test(codes[0]),
             hasState: states.length === 1 && /^[A-Za-z0-9._~-]{32}$/.test(states[0]),
-            hasError: parameters.has("error")
+            hasError: errors.length === 1 &&
+              errors[0].length > 0 &&
+              errors[0].length <= 128 &&
+              !/\s/.test(errors[0])
           };
         })();
 
-        // Remove OAuth query values from the visible URL and browser history.
         window.history.replaceState(null, document.title, window.location.pathname);
 
         const indicator = document.getElementById("indicator");
         const heading = document.getElementById("heading");
         const message = document.getElementById("message");
+        const returnButton = document.getElementById("return");
+
+        const allowReturn = (includeCode) => {
+          if (!callback.hasState) return;
+          returnButton.hidden = false;
+          returnButton.addEventListener("click", () => {
+            const parameters = new URLSearchParams();
+            if (includeCode && callback.hasCode) parameters.set("code", callback.code);
+            if (callback.hasError) parameters.set("error", callback.error);
+            parameters.set("state", callback.state);
+            window.location.assign(`esper://trakt/callback?${parameters.toString()}`);
+          });
+        };
 
         if (callback.hasError) {
           indicator.dataset.state = "error";
           indicator.setAttribute("aria-label", "Authorization failed");
           heading.textContent = "Authorization was not completed";
           message.textContent = "Trakt could not authorize this connection. Return to Esper and try connecting again.";
+          allowReturn(false);
         } else if (callback.hasCode && callback.hasState) {
           indicator.dataset.state = "success";
           indicator.setAttribute("aria-label", "Authorization response received");
           heading.textContent = "Authorization response received";
-          message.textContent = "Return to Esper to securely finish connecting your Trakt account.";
+          message.textContent = "Tap below to securely finish connecting your Trakt account in Esper.";
+          allowReturn(true);
         } else {
           indicator.dataset.state = "error";
           indicator.setAttribute("aria-label", "Authorization response incomplete");

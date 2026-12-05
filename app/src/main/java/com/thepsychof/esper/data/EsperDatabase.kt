@@ -17,12 +17,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         Episode::class,
         PlaybackSession::class,
         PlaybackStatus::class,
+        WatchEvent::class,
         SyncRecord::class,
         MetadataCache::class,
         TmdbArtworkReference::class,
         Preference::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class EsperDatabase : RoomDatabase() {
@@ -34,6 +35,7 @@ abstract class EsperDatabase : RoomDatabase() {
     abstract fun episodeDao(): EpisodeDao
     abstract fun playbackSessionDao(): PlaybackSessionDao
     abstract fun playbackStatusDao(): PlaybackStatusDao
+    abstract fun watchEventDao(): WatchEventDao
     abstract fun syncRecordDao(): SyncRecordDao
     abstract fun metadataCacheDao(): MetadataCacheDao
     abstract fun tmdbArtworkReferenceDao(): TmdbArtworkReferenceDao
@@ -131,6 +133,65 @@ abstract class EsperDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `WatchEvent` (
+                        `eventId` TEXT NOT NULL,
+                        `mediaFileId` INTEGER NOT NULL,
+                        `watchedAtUtcMs` INTEGER,
+                        `createdAt` INTEGER NOT NULL,
+                        `source` TEXT NOT NULL,
+                        PRIMARY KEY(`eventId`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_WatchEvent_mediaFileId` " +
+                        "ON `WatchEvent` (`mediaFileId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_WatchEvent_watchedAtUtcMs` " +
+                        "ON `WatchEvent` (`watchedAtUtcMs`)",
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `WatchEvent`
+                        (`eventId`, `mediaFileId`, `watchedAtUtcMs`, `createdAt`, `source`)
+                    SELECT
+                        'legacy-playback:' || `mediaFileId`,
+                        `mediaFileId`,
+                        CASE WHEN `updatedAt` > 0 THEN `updatedAt` ELSE NULL END,
+                        CASE WHEN `updatedAt` > 0 THEN `updatedAt` ELSE 0 END,
+                        'migration'
+                    FROM `PlaybackStatus`
+                    WHERE `isWatched` = 1
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `SyncRecord`
+                        (`entityType`, `entityId`, `operation`, `state`, `createdAt`, `completedAt`)
+                    SELECT
+                        'watch_event',
+                        'legacy-playback:' || `entityId`,
+                        `operation`,
+                        `state`,
+                        `createdAt`,
+                        `completedAt`
+                    FROM `SyncRecord`
+                    WHERE `entityType` = 'movie'
+                        AND `operation` LIKE 'trakt-history:%'
+                        AND EXISTS (
+                            SELECT 1 FROM `WatchEvent`
+                            WHERE `eventId` = 'legacy-playback:' || `SyncRecord`.`entityId`
+                        )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var instance: EsperDatabase? = null
 
@@ -140,7 +201,14 @@ abstract class EsperDatabase : RoomDatabase() {
                     context.applicationContext,
                     EsperDatabase::class.java,
                     "esper-local.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                ).addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7,
+                )
                     .build().also { instance = it }
             }
     }
