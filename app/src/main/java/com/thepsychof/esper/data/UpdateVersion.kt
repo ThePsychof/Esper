@@ -37,6 +37,9 @@ internal data class UpdateVersion(
         return baseVersionCode * 2 - if (preRelease == null) 0 else 1
     }
 
+    fun isNewerThan(installed: UpdateVersion, installedVersionCode: Int): Boolean =
+        this > installed && versionCode() > installedVersionCode
+
     companion object {
         private val VERSION_PATTERN = Regex(
             """^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$""",

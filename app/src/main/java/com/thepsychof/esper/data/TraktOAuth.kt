@@ -7,8 +7,10 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.net.URLDecoder
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicBoolean
 import android.util.Base64
 
 data class TraktOAuthTokens(
@@ -36,6 +38,51 @@ internal fun isExpectedTraktCallback(callback: String, redirectUri: String): Boo
         callbackUri.rawPath == "/callback" &&
         callbackUri.rawFragment == null
     return isHttpsCallback || isEsperCallback
+}
+
+internal data class TraktOAuthCallbackParameters(
+    val code: List<String>,
+    val state: List<String>,
+    val error: List<String>,
+)
+
+internal fun parseTraktOAuthCallbackParameters(callback: String): TraktOAuthCallbackParameters {
+    val query = URI(callback).rawQuery.orEmpty()
+    val parameters = query.split('&')
+        .filter(String::isNotEmpty)
+        .map { parameter ->
+            val separator = parameter.indexOf('=')
+            val name = URLDecoder.decode(
+                if (separator < 0) parameter else parameter.substring(0, separator),
+                Charsets.UTF_8.name(),
+            )
+            val value = URLDecoder.decode(
+                if (separator < 0) "" else parameter.substring(separator + 1),
+                Charsets.UTF_8.name(),
+            )
+            name to value
+        }
+    return TraktOAuthCallbackParameters(
+        code = parameters.filter { it.first == "code" }.map { it.second },
+        state = parameters.filter { it.first == "state" }.map { it.second },
+        error = parameters.filter { it.first == "error" }.map { it.second },
+    )
+}
+
+internal fun matchesTraktOAuthState(expected: String, received: List<String>): Boolean =
+    received.size == 1 && MessageDigest.isEqual(
+        expected.toByteArray(Charsets.UTF_8),
+        received.single().toByteArray(Charsets.UTF_8),
+    )
+
+internal class TraktAuthorizationGate {
+    private val inFlight = AtomicBoolean(false)
+
+    fun tryBegin(): Boolean = inFlight.compareAndSet(false, true)
+
+    fun finish() {
+        inFlight.set(false)
+    }
 }
 
 class TraktOAuth(
@@ -85,33 +132,23 @@ class TraktOAuth(
         val pending = settings.getSecret(IntegrationSettingsRepository.TRAKT_PENDING_AUTH)
             ?: throw TraktOAuthException("This Trakt sign-in request expired. Start again.")
         val expected = JSONObject(pending)
-        val receivedStates = callback.getQueryParameters("state")
-        if (receivedStates.size != 1) {
-            throw TraktOAuthException("Trakt sign-in could not be verified. Start again.")
-        }
-        val receivedState = receivedStates.single()
-        if (!MessageDigest.isEqual(
-                expected.getString("state").toByteArray(Charsets.UTF_8),
-                receivedState.toByteArray(Charsets.UTF_8),
-            )
-        ) {
+        val parameters = parseTraktOAuthCallbackParameters(callback.toString())
+        if (!matchesTraktOAuthState(expected.getString("state"), parameters.state)) {
             throw TraktOAuthException("Trakt sign-in could not be verified. Start again.")
         }
 
         try {
-            val errors = callback.getQueryParameters("error")
-            if (errors.size > 1) throw TraktOAuthException("Trakt sign-in was not completed.")
-            errors.singleOrNull()?.let {
+            if (parameters.error.size > 1) throw TraktOAuthException("Trakt sign-in was not completed.")
+            parameters.error.singleOrNull()?.let {
                 throw TraktOAuthException(
                     if (it == "access_denied") "Trakt access was not approved."
                     else "Trakt sign-in was not completed.",
                 )
             }
-            val codes = callback.getQueryParameters("code")
-            if (codes.size != 1 || codes.single().isBlank()) {
+            if (parameters.code.size != 1 || parameters.code.single().isBlank()) {
                 throw TraktOAuthException("Trakt did not return an authorization code.")
             }
-            val code = codes.single()
+            val code = parameters.code.single()
             val tokens = exchange(
                 JSONObject()
                     .put("code", code)

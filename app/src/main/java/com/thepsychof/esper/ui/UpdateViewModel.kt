@@ -11,21 +11,22 @@ import androidx.lifecycle.viewModelScope
 import com.thepsychof.esper.BuildConfig
 import com.thepsychof.esper.data.GithubUpdateRepository
 import com.thepsychof.esper.data.UpdateCheckWorker
+import com.thepsychof.esper.data.WorkManagerUpdateDownloadManager
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
 internal class UpdateViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = GithubUpdateRepository(application)
-    private val installedPackage = application.packageManager.getPackageInfo(application.packageName, 0)
+    private val currentInstalledVersion = installedVersion()
     private val controller = UpdateController(
         scope = viewModelScope,
         repository = repository,
+        downloadManager = WorkManagerUpdateDownloadManager(application),
         install = ::installUpdate,
-        installedVersionName = installedPackage.versionName ?: BuildConfig.VERSION_NAME,
-        installedVersionCode = PackageInfoCompat.getLongVersionCode(installedPackage).toInt(),
+        installedVersion = ::installedVersion,
         cachedRelease = repository.cachedUpdate(
-            installedPackage.versionName ?: BuildConfig.VERSION_NAME,
-            PackageInfoCompat.getLongVersionCode(installedPackage).toInt(),
+            currentInstalledVersion.first,
+            currentInstalledVersion.second,
         ),
         onCheckFailure = { android.util.Log.w(TAG, "Update check failed.", it) },
     )
@@ -41,6 +42,15 @@ internal class UpdateViewModel(application: Application) : AndroidViewModel(appl
     fun onUpdateClick() = controller.onUpdateClick()
 
     fun consumeError() = controller.consumeError()
+
+    private fun installedVersion(): Pair<String, Int> {
+        val packageInfo = getApplication<Application>().packageManager.getPackageInfo(
+            getApplication<Application>().packageName,
+            0,
+        )
+        return (packageInfo.versionName ?: BuildConfig.VERSION_NAME) to
+            PackageInfoCompat.getLongVersionCode(packageInfo).toInt()
+    }
 
     private fun installUpdate(file: File): UpdateInstallResult {
         val context = getApplication<Application>()

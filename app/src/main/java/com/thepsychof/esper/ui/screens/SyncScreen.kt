@@ -27,6 +27,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -74,9 +75,11 @@ fun SyncScreen(
     val overview by viewModel.overview.collectAsStateWithLifecycle()
     val selectedEventIds by viewModel.selectedEventIds.collectAsStateWithLifecycle()
     val deletingEventId by viewModel.deletingEventId.collectAsStateWithLifecycle()
+    val bulkDeleting by viewModel.bulkDeleting.collectAsStateWithLifecycle()
     val connected by viewModel.connected.collectAsStateWithLifecycle()
     val username by viewModel.username.collectAsStateWithLifecycle()
     val connecting by viewModel.connecting.collectAsStateWithLifecycle()
+    val handledAuthorizationCallback by viewModel.handledAuthorizationCallback.collectAsStateWithLifecycle()
     val syncing by viewModel.syncing.collectAsStateWithLifecycle()
     val processed by viewModel.processed.collectAsStateWithLifecycle()
     val total by viewModel.total.collectAsStateWithLifecycle()
@@ -85,10 +88,20 @@ fun SyncScreen(
     val message by viewModel.message.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var pendingDeletion by remember { mutableStateOf<TraktWatchEventItem?>(null) }
+    val bulkDeleteConfirmation = remember(viewModel) {
+        BulkDeleteConfirmation(viewModel::deleteSelectedWatchEvents)
+    }
 
     LaunchedEffect(authorizationCallback) {
         authorizationCallback?.let {
             viewModel.handleAuthorizationCallback(it)
+        }
+    }
+
+    LaunchedEffect(authorizationCallback, handledAuthorizationCallback) {
+        if (authorizationCallback != null &&
+            handledAuthorizationCallback == authorizationCallback.toString()
+        ) {
             onAuthorizationCallbackHandled()
         }
     }
@@ -96,9 +109,11 @@ fun SyncScreen(
     // If the user opened the browser for OAuth but returned without completing
     // authentication, reset the connecting state so the Connect button is usable again.
     val lifecycleOwner = LocalLifecycleOwner.current
-    androidx.compose.runtime.DisposableEffect(lifecycleOwner, viewModel) {
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, viewModel, authorizationCallback) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) viewModel.resetConnecting()
+            if (event == Lifecycle.Event.ON_RESUME && authorizationCallback == null) {
+                viewModel.resetConnecting()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -171,21 +186,44 @@ fun SyncScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Button(
-                            onClick = viewModel::syncSelectedEvents,
-                            enabled = connected && selectedEventIds.isNotEmpty() &&
-                                !syncing && !connecting && deletingEventId == null,
-                            colors = ButtonDefaults.buttonColors(containerColor = EsperColors.Cyan),
-                        ) {
-                            if (syncing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(17.dp),
-                                    color = EsperColors.Background,
-                                    strokeWidth = 2.dp,
-                                )
-                                Spacer(Modifier.width(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (selectedEventIds.isNotEmpty() || bulkDeleting) {
+                                IconButton(
+                                    onClick = { bulkDeleteConfirmation.request(selectedEventIds) },
+                                    enabled = !syncing && !bulkDeleting && deletingEventId == null,
+                                ) {
+                                    if (bulkDeleting) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(19.dp),
+                                            color = EsperColors.Error,
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        EsperIcon(
+                                            EsperGlyph.TRASH,
+                                            "Delete ${selectedEventIds.size} selected viewings",
+                                            Modifier.size(21.dp),
+                                            EsperColors.Error,
+                                        )
+                                    }
+                                }
                             }
-                            Text(if (syncing) "Syncing" else "Sync", color = EsperColors.Background)
+                            Button(
+                                onClick = viewModel::syncSelectedEvents,
+                                enabled = connected && selectedEventIds.isNotEmpty() &&
+                                    !syncing && !connecting && deletingEventId == null && !bulkDeleting,
+                                colors = ButtonDefaults.buttonColors(containerColor = EsperColors.Cyan),
+                            ) {
+                                if (syncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(17.dp),
+                                        color = EsperColors.Background,
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Text(if (syncing) "Syncing" else "Sync", color = EsperColors.Background)
+                            }
                         }
                     }
                     if (syncing) {
@@ -223,7 +261,7 @@ fun SyncScreen(
                             )
                             OutlinedButton(
                                 onClick = { viewModel.selectAllEvents(selectedEventIds.size != selectableCount) },
-                                enabled = !syncing,
+                                enabled = !syncing && !bulkDeleting,
                             ) {
                                 Text(
                                     if (selectedEventIds.size == selectableCount) "Deselect all" else "Select all",
@@ -278,7 +316,7 @@ fun SyncScreen(
                     item = item,
                     selected = item.event.eventId in selectedEventIds,
                     onSelectedChange = { viewModel.setEventSelected(item.event.eventId, it) },
-                    deleteEnabled = !syncing && deletingEventId == null,
+                    deleteEnabled = !syncing && deletingEventId == null && !bulkDeleting,
                     onDelete = { pendingDeletion = item },
                     onEditTime = {
                         showWatchTimePicker(context, item.event.watchedAtUtcMs) { watchedAtUtcMs ->
@@ -322,6 +360,29 @@ fun SyncScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeletion = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+    bulkDeleteConfirmation.pendingEventIds?.let { eventIds ->
+        val count = eventIds.size
+        AlertDialog(
+            onDismissRequest = bulkDeleteConfirmation::cancel,
+            title = { Text("Delete selected viewings?") },
+            text = {
+                Text(
+                    "Delete $count selected viewing${if (count == 1) "" else "s"} from local history? " +
+                        "This does not remove anything from Trakt.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = bulkDeleteConfirmation::confirm) {
+                    Text("Delete", color = EsperColors.Error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = bulkDeleteConfirmation::cancel) {
                     Text("Cancel")
                 }
             },

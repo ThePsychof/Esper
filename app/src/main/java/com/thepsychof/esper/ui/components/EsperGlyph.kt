@@ -20,6 +20,7 @@ enum class EsperGlyph {
     SETTINGS,
     MENU,
     DOWNLOAD,
+    TRASH,
     SYNC,
     REFRESH,
     ADD,
@@ -121,6 +122,13 @@ fun EsperIcon(
                 line(0.2f, 0.72f, 0.2f, 0.84f)
                 line(0.2f, 0.84f, 0.8f, 0.84f)
                 line(0.8f, 0.84f, 0.8f, 0.72f)
+            }
+            EsperGlyph.TRASH -> {
+                drawRoundRect(tint, Offset(w * 0.25f, h * 0.31f), Size(w * 0.5f, h * 0.55f), style = stroke)
+                line(0.18f, 0.25f, 0.82f, 0.25f)
+                line(0.39f, 0.17f, 0.61f, 0.17f)
+                line(0.42f, 0.43f, 0.42f, 0.72f)
+                line(0.58f, 0.43f, 0.58f, 0.72f)
             }
             EsperGlyph.SYNC -> {
                 line(0.75f, 0.3f, 0.64f, 0.18f)

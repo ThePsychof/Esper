@@ -3,6 +3,7 @@ package com.thepsychof.esper.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -356,9 +357,15 @@ private fun MainTopBar(
                         enabled = updateState.stage != UpdateStage.DOWNLOADING,
                     ) {
                         if (updateState.stage == UpdateStage.DOWNLOADING) {
+                            val progress by animateFloatAsState(
+                                targetValue = (updateState.progress ?: 0).coerceIn(0, 100) / 100f,
+                                label = "Update download progress",
+                            )
                             CircularProgressIndicator(
+                                progress = { progress },
                                 modifier = Modifier.size(20.dp),
                                 color = EsperColors.Violet,
+                                trackColor = EsperColors.Muted.copy(alpha = 0.25f),
                                 strokeWidth = 2.dp,
                             )
                         } else {

@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -149,6 +150,7 @@ private fun HomeCinemaScreen(
     val watched = entries.filter { it.status?.isWatched == true }.sortedByDescending { it.status?.updatedAt }.take(12)
     val movies = entries.filter { it.movie != null }
     val shows = entries.filter { it.show != null }.distinctBy { it.show?.id }
+    val episodesByShow = remember(entries) { localEpisodesByShow(entries) }
 
     NeonPullToRefreshBox(
         isRefreshing = refreshing,
@@ -260,7 +262,7 @@ private fun HomeCinemaScreen(
         }
         if (shows.isNotEmpty()) {
             item { ContentHeading("Your TV shows", trailing = "${shows.size} shows") }
-            item { PosterRow(shows, onOpenDetails) }
+            item { HomeShowRow(shows, episodesByShow, onOpenDetails) }
         }
         if (watched.isNotEmpty()) {
             item { ContentHeading("Recently watched") }
@@ -283,6 +285,29 @@ private fun HomeCinemaScreen(
 }
 
 @Composable
+private fun HomeShowRow(
+    shows: List<BrowseEntry>,
+    episodesByShow: Map<Long, List<BrowseEntry>>,
+    onOpenDetails: (Long) -> Unit,
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        items(shows, key = { "home-show-row-${it.file.id}" }) { entry ->
+            val show = entry.show!!
+            val showEpisodes = episodesByShow[show.id].orEmpty()
+            val watched = showEpisodes.count { it.status?.isWatched == true }
+            PosterCard(
+                title = show.title,
+                subtitle = homeShowEpisodeSubtitle(showEpisodes),
+                artwork = ArtworkRequests.showPoster(show, entry.file.id),
+                watched = showEpisodes.isNotEmpty() && watched == showEpisodes.size,
+                progress = if (showEpisodes.isEmpty()) null else watched.toFloat() / showEpisodes.size,
+                onClick = { onOpenDetails(entry.file.id) },
+            )
+        }
+    }
+}
+
+@Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun MovieBrowseScreen(
     entries: List<BrowseEntry>,
@@ -292,10 +317,10 @@ private fun MovieBrowseScreen(
     refreshError: String?,
     onRefresh: () -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
-    var sort by remember { mutableStateOf(MovieSort.RECENTLY_ADDED) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var sort by rememberSaveable { mutableStateOf(MovieSort.RECENTLY_ADDED) }
     var sortMenu by remember { mutableStateOf(false) }
-    var selectedYear by remember { mutableStateOf<Int?>(null) }
+    var selectedYear by rememberSaveable { mutableStateOf<Int?>(null) }
     var yearMenu by remember { mutableStateOf(false) }
     val years = entries.mapNotNull { it.movie?.year }.distinct().sortedDescending()
     val filtered = entries.filter { entry ->
@@ -429,7 +454,7 @@ private fun ShowBrowseScreen(
     refreshError: String?,
     onRefresh: () -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val episodesByShow = remember(entries) { localEpisodesByShow(entries) }
     val shows = remember(episodesByShow) { episodesByShow.values.mapNotNull { it.firstOrNull() } }
     val filtered = shows.filter { it.show?.title?.contains(query, ignoreCase = true) == true }
@@ -722,6 +747,14 @@ internal fun homeEntryArtwork(entry: BrowseEntry): ArtworkRequest = when {
     entry.show != null -> ArtworkRequests.showPoster(entry.show, entry.file.id)
     else -> ArtworkRequests.local(entry.file.displayName.substringBeforeLast('.'))
 }
+
+internal fun homeShowEpisodeSubtitle(showEpisodes: List<BrowseEntry>): String =
+    if (showEpisodes.isEmpty()) {
+        "Episode count unavailable"
+    } else {
+        val watched = showEpisodes.count { it.status?.isWatched == true }
+        "$watched / ${showEpisodes.size} episodes watched"
+    }
 
 internal fun openHomeBrowseEntry(
     entry: BrowseEntry,

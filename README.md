@@ -50,7 +50,7 @@ In-app screenshots aren't available yet. These spaces are reserved for real prev
 | Service | What it adds | Availability |
 | --- | --- | --- |
 | **TMDB** | Optional movie and TV metadata, posters, and backdrops. A TMDB account is not required. | Available in builds configured with a TMDB API key. |
-| **Trakt** | OAuth account connection and manual watch-history sync for completed, identified movies. | Available; if Android does not verify the App Link, return to Esper using the button on the authorization page. |
+| **Trakt** | OAuth account connection and manual watch-history sync for completed, identified movies. | Available; if authorization leaves the browser open, tap **Return to Esper** on the callback page. The current GitHub Pages project site does not provide the host-root `assetlinks.json` required for reliable automatic Android App Links. |
 | **Letterboxd** | Export a local movie diary as CSV for review. | Export only; direct Letterboxd sync is not available. |
 
 ## Project status

@@ -13,7 +13,6 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
@@ -55,7 +54,8 @@ internal data class UpdateRelease(
 internal interface UpdateRepository {
     fun cachedUpdate(installedVersionName: String, installedVersionCode: Int): UpdateRelease?
     suspend fun latestUpdate(installedVersionName: String, installedVersionCode: Int): UpdateRelease?
-    suspend fun download(release: UpdateRelease, onProgress: (Int) -> Unit): File
+    fun completedDownload(release: UpdateRelease): File?
+    fun partialDownloadProgress(release: UpdateRelease): Int
 }
 
 internal class GithubUpdateRepository(context: Context) : UpdateRepository {
@@ -70,7 +70,9 @@ internal class GithubUpdateRepository(context: Context) : UpdateRepository {
             ?: return null
         val cachedJson = preferences.getString(CACHED_RELEASE_KEY, null) ?: return null
         return try {
-            UpdateRelease.fromJson(cachedJson).takeIf { it.version > installed }
+            UpdateRelease.fromJson(cachedJson).takeIf {
+                it.version.isNewerThan(installed, installedVersionCode)
+            }
         } catch (error: JSONException) {
             Log.w(TAG, "Discarding invalid cached update metadata.", error)
             preferences.edit().remove(CACHED_RELEASE_KEY).apply()
@@ -95,7 +97,7 @@ internal class GithubUpdateRepository(context: Context) : UpdateRepository {
                 throw IOException("GitHub update check failed (HTTP ${connection.responseCode}).")
             }
             val json = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val release = parseLatestRelease(json, installed)
+            val release = parseLatestRelease(json, installed, installedVersionCode)
             preferences.edit().apply {
                 if (release == null) remove(CACHED_RELEASE_KEY)
                 else putString(CACHED_RELEASE_KEY, release.toJson())
@@ -106,68 +108,64 @@ internal class GithubUpdateRepository(context: Context) : UpdateRepository {
         }
     }
 
-    override suspend fun download(release: UpdateRelease, onProgress: (Int) -> Unit): File =
+    override fun completedDownload(release: UpdateRelease): File? {
+        val apkFile = apkFile(release)
+        return apkFile.takeIf { it.isFile && it.length() == release.sizeBytes }
+    }
+
+    override fun partialDownloadProgress(release: UpdateRelease): Int {
+        val partialFile = partialFile(release)
+        if (!partialFile.isFile || release.sizeBytes <= 0) return 0
+        return ((partialFile.length().coerceAtMost(release.sizeBytes) * 100) / release.sizeBytes)
+            .toInt()
+    }
+
+    internal suspend fun download(release: UpdateRelease, onProgress: (Int) -> Unit): File =
         withContext(Dispatchers.IO) {
             val outputDirectory = File(appContext.filesDir, UPDATE_DIRECTORY)
             if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
                 throw IOException("Could not create the update download directory.")
             }
-            val apkFile = File(outputDirectory, "Esper-v${release.version}.apk")
-            val partialFile = File(outputDirectory, "${apkFile.name}.part")
-            if (partialFile.exists() && !partialFile.delete()) {
-                throw IOException("Could not clear the incomplete update download.")
+            val apkFile = apkFile(release)
+            val partialFile = partialFile(release)
+            val downloader = ResumableFileDownloader()
+            if (apkFile.isFile && apkFile.length() == release.sizeBytes &&
+                downloader.matchesSha256(apkFile, release.sha256)
+            ) {
+                try {
+                    verifyApk(apkFile, release)
+                    return@withContext apkFile
+                } catch (error: Exception) {
+                    if (!apkFile.delete()) throw IOException("Could not remove the invalid update APK.", error)
+                }
             }
-
-            val connection = URI(release.downloadUrl).toURL().openConnection() as HttpURLConnection
+            downloader.download(
+                url = release.downloadUrl,
+                partialFile = partialFile,
+                expectedSize = release.sizeBytes,
+                expectedSha256 = release.sha256,
+                onProgress = onProgress,
+            )
             try {
-                connection.requestMethod = "GET"
-                connection.connectTimeout = NETWORK_TIMEOUT_MS
-                connection.readTimeout = NETWORK_TIMEOUT_MS
-                connection.setRequestProperty("User-Agent", "Esper-Android-Updater")
-                if (connection.responseCode !in 200..299) {
-                    throw IOException("Update download failed (HTTP ${connection.responseCode}).")
-                }
-
-                val digest = MessageDigest.getInstance("SHA-256")
-                var downloaded = 0L
-                connection.inputStream.use { input ->
-                    FileOutputStream(partialFile).use { output ->
-                        val buffer = ByteArray(BUFFER_SIZE)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            downloaded += count
-                            if (downloaded > release.sizeBytes) {
-                                throw IOException("The update download exceeded its expected size.")
-                            }
-                            digest.update(buffer, 0, count)
-                            output.write(buffer, 0, count)
-                            onProgress(((downloaded * 100) / release.sizeBytes).toInt())
-                        }
-                    }
-                }
-                if (downloaded != release.sizeBytes) {
-                    throw IOException("The update download was incomplete.")
-                }
-                val expectedDigest = release.sha256.hexToBytes()
-                if (!MessageDigest.isEqual(expectedDigest, digest.digest())) {
-                    throw IOException("The update download failed its SHA-256 integrity check.")
-                }
                 verifyApk(apkFile = partialFile, release = release)
-                if (apkFile.exists() && !apkFile.delete()) {
-                    throw IOException("Could not replace the previous update download.")
-                }
-                if (!partialFile.renameTo(apkFile)) {
-                    throw IOException("Could not finalize the update download.")
-                }
-                apkFile
             } catch (error: Exception) {
                 partialFile.delete()
                 throw error
-            } finally {
-                connection.disconnect()
             }
+            if (apkFile.exists() && !apkFile.delete()) {
+                throw IOException("Could not replace the previous update download.")
+            }
+            if (!partialFile.renameTo(apkFile)) {
+                throw IOException("Could not finalize the update download.")
+            }
+            apkFile
         }
+
+    private fun apkFile(release: UpdateRelease) =
+        File(File(appContext.filesDir, UPDATE_DIRECTORY), "Esper-v${release.version}.apk")
+
+    private fun partialFile(release: UpdateRelease) =
+        File(File(appContext.filesDir, UPDATE_DIRECTORY), "Esper-v${release.version}.apk.part")
 
     private fun verifyApk(apkFile: File, release: UpdateRelease) {
         val packageManager = appContext.packageManager
@@ -218,7 +216,6 @@ internal class GithubUpdateRepository(context: Context) : UpdateRepository {
         const val CACHED_RELEASE_KEY = "latest_release"
         const val UPDATE_DIRECTORY = "updates"
         const val NETWORK_TIMEOUT_MS = 20_000
-        const val BUFFER_SIZE = 32 * 1024
         val URL_API = URI("https://api.github.com/repos/ThePsychof/Esper/releases/latest").toURL()
         val TRUSTED_CERTIFICATE_SHA256 = "2873613dd0e99bd27ed08aa25f2aa9914b5b5cc9b686a27027464dfc7bf94f36"
             .hexToBytes()
@@ -229,13 +226,17 @@ internal class GithubUpdateRepository(context: Context) : UpdateRepository {
 private fun String.hexToBytes(): ByteArray =
     chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
-internal fun parseLatestRelease(json: String, installed: UpdateVersion): UpdateRelease? {
+internal fun parseLatestRelease(
+    json: String,
+    installed: UpdateVersion,
+    installedVersionCode: Int? = null,
+): UpdateRelease? {
     val response = JSONObject(json)
     if (response.optBoolean("draft", true) || response.optBoolean("prerelease", true)) return null
     val tag = response.getString("tag_name")
     val version = UpdateVersion.fromTag(tag)
         ?: throw IOException("The latest GitHub release has an invalid version tag.")
-    if (version <= installed) return null
+    if (installedVersionCode?.let { !version.isNewerThan(installed, it) } ?: (version <= installed)) return null
 
     val expectedAssetName = "Esper-$tag.apk"
     val assets = response.optJSONArray("assets") ?: JSONArray()

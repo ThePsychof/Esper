@@ -22,6 +22,7 @@ class UpdateVersionTest {
     fun currentOlderAndInvalidReleaseVersionsAreNotOffered() {
         assertNull(parseLatestRelease(latestRelease("v0.8.0"), UpdateVersion(0, 8, 0)))
         assertNull(parseLatestRelease(latestRelease("v0.7.9"), UpdateVersion(0, 8, 0)))
+        assertNull(parseLatestRelease(latestRelease("v0.8.1"), UpdateVersion(0, 8, 0), 16_002))
         assertEquals(UpdateVersion(0, 8, 1, "beta.1"), UpdateVersion.fromTag("v0.8.1-beta.1"))
         assertNull(UpdateVersion.parse("0.08.1"))
     }

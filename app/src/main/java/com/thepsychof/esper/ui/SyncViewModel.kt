@@ -12,6 +12,7 @@ import com.thepsychof.esper.data.IntegrationSettingsRepository
 import com.thepsychof.esper.data.TraktApiUnauthorizedException
 import com.thepsychof.esper.data.TraktHistorySync
 import com.thepsychof.esper.data.TraktOAuth
+import com.thepsychof.esper.data.TraktAuthorizationGate
 import com.thepsychof.esper.data.TraktOAuthException
 import com.thepsychof.esper.data.TraktSyncOverview
 import com.thepsychof.esper.data.TraktSyncRepository
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import java.util.concurrent.atomic.AtomicReference
 
 class SyncViewModel(application: Application) : AndroidViewModel(application) {
     private val database = DatabaseProvider.get(application)
@@ -47,6 +49,8 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     val syncing = _syncing.asStateFlow()
     private val _deletingEventId = MutableStateFlow<String?>(null)
     val deletingEventId = _deletingEventId.asStateFlow()
+    private val _bulkDeleting = MutableStateFlow(false)
+    val bulkDeleting = _bulkDeleting.asStateFlow()
     private val _processed = MutableStateFlow(0)
     val processed = _processed.asStateFlow()
     private val _total = MutableStateFlow(0)
@@ -57,15 +61,19 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     val error = _error.asStateFlow()
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
+    private val _handledAuthorizationCallback = MutableStateFlow<String?>(null)
+    val handledAuthorizationCallback = _handledAuthorizationCallback.asStateFlow()
 
     private val callbackMutex = Mutex()
+    private val authorizationInFlight = TraktAuthorizationGate()
+    private val activeCallback = AtomicReference<String?>(null)
     private val syncMutex = Mutex()
     val callbackReady: Boolean get() = oauth.isRedirectConfigured
     val callbackIssue: String?
         get() = when {
             !oauth.isRedirectConfigured -> callbackSetupMessage()
-            !isAppLinkVerified() ->
-                "Android has not verified the Trakt App Link. After authorizing in your browser, tap Return to Esper to finish connecting."
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !isAppLinkVerified() ->
+                "If Trakt leaves you in the browser, tap Return to Esper to finish connecting."
             else -> null
         }
 
@@ -97,9 +105,22 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
                 }?.value
             }
         }
+        viewModelScope.launch {
+            try {
+                val pendingCallback = settings.getSecret(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK)
+                if (!pendingCallback.isNullOrBlank()) {
+                    handleAuthorizationCallback(Uri.parse(pendingCallback))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _error.value = error.message ?: "Could not resume the Trakt sign-in."
+            }
+        }
     }
 
     fun setEventSelected(eventId: String, selected: Boolean) {
+        if (_bulkDeleting.value) return
         val item = overview.value.events.firstOrNull { it.event.eventId == eventId }
             ?: return
         if (!item.state.canSelectForSync) return
@@ -109,6 +130,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectAllEvents(selected: Boolean) {
+        if (_bulkDeleting.value) return
         val selectableIds = overview.value.events
             .filter { it.state.canSelectForSync }
             .mapTo(hashSetOf()) { it.event.eventId }
@@ -141,7 +163,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         _error.value = null
         _message.value = null
         if (!syncMutex.tryLock()) {
-            _error.value = "Wait for synchronization to finish before deleting a viewing."
+            _error.value = "Wait for the current synchronization or deletion to finish before deleting a viewing."
             return@launch
         }
         _deletingEventId.value = eventId
@@ -162,27 +184,73 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun connect() = viewModelScope.launch {
-        if (!oauth.isRedirectConfigured) {
-            _error.value = callbackSetupMessage()
-            return@launch
-        }
+    fun deleteSelectedWatchEvents(eventIds: Set<String>) = viewModelScope.launch {
         _error.value = null
         _message.value = null
-        _connecting.value = true
+        if (eventIds.isEmpty()) return@launch
+        if (!syncMutex.tryLock()) {
+            _error.value = if (_bulkDeleting.value) {
+                "A bulk deletion is already in progress."
+            } else {
+                "Wait for synchronization to finish before deleting selected viewings."
+            }
+            return@launch
+        }
+        _bulkDeleting.value = true
         try {
-            val authorizationUri = oauth.authorizationUri()
-            val intent = Intent(Intent.ACTION_VIEW, authorizationUri)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            getApplication<Application>().startActivity(intent)
-            // The browser is now open. Leave _connecting = true so the button
-            // shows "Waiting for Trakt" until the callback arrives or the user
-            // explicitly cancels by calling resetConnecting().
+            val result = performBulkWatchEventDeletion(eventIds) { eventId ->
+                traktSyncRepository.deleteWatchEvent(eventId)
+            }
+            _selectedEventIds.update { retainUndeletedSelection(it, result) }
+            if (result.deletedEventIds.isNotEmpty()) {
+                val count = result.deletedEventIds.size
+                _message.value = "$count viewing${if (count == 1) "" else "s"} removed from local history."
+            }
+            val failedCount = result.missingEventIds.size + result.failedEvents.size
+            if (failedCount > 0) {
+                val details = result.failedEvents.values.firstOrNull()
+                _error.value = buildString {
+                    append("$failedCount selected viewing${if (failedCount == 1) "" else "s"} could not be deleted.")
+                    details?.let { append(" $it") }
+                }
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            _error.value = error.message ?: "Could not open Trakt authentication."
-            _connecting.value = false
+            _error.value = error.message ?: "Could not delete the selected viewings."
+        } finally {
+            _bulkDeleting.value = false
+            syncMutex.unlock()
+        }
+    }
+
+    fun connect() {
+        if (!authorizationInFlight.tryBegin()) return
+        _connecting.value = true
+        _error.value = null
+        _message.value = null
+        viewModelScope.launch {
+            var waitingForCallback = false
+            try {
+                if (!oauth.isRedirectConfigured) {
+                    _error.value = callbackSetupMessage()
+                    return@launch
+                }
+                val authorizationUri = oauth.authorizationUri()
+                val intent = Intent(Intent.ACTION_VIEW, authorizationUri)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                getApplication<Application>().startActivity(intent)
+                waitingForCallback = true
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _error.value = error.message ?: "Could not open Trakt authentication."
+            } finally {
+                if (!waitingForCallback) {
+                    _connecting.value = false
+                    authorizationInFlight.finish()
+                }
+            }
         }
     }
 
@@ -190,24 +258,59 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     fun resetConnecting() {
         if (_connecting.value && !callbackMutex.isLocked) {
             _connecting.value = false
+            authorizationInFlight.finish()
         }
     }
 
-    fun handleAuthorizationCallback(callback: Uri) = viewModelScope.launch {
-        if (!callbackMutex.tryLock()) return@launch
+    fun handleAuthorizationCallback(callback: Uri) {
+        val callbackValue = callback.toString()
+        if (activeCallback.get() == callbackValue ||
+            _handledAuthorizationCallback.value == callbackValue
+        ) {
+            return
+        }
+        if (!callbackMutex.tryLock()) {
+            if (activeCallback.get() != callbackValue) {
+                _error.value = "Another Trakt sign-in response is still being processed. Start again after it finishes."
+                _handledAuthorizationCallback.value = callbackValue
+            }
+            return
+        }
+        activeCallback.set(callbackValue)
+        _handledAuthorizationCallback.value = null
+        authorizationInFlight.tryBegin()
         _connecting.value = true
         _error.value = null
         _message.value = null
-        try {
-            val account = oauth.completeAuthorization(callback)
-            _message.value = "Connected to Trakt as @${account.username}."
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            _error.value = error.message ?: "Trakt authentication failed."
-        } finally {
-            _connecting.value = false
-            callbackMutex.unlock()
+        viewModelScope.launch {
+            var completed = false
+            var callbackPersisted = false
+            try {
+                settings.setSecret(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK, callbackValue)
+                callbackPersisted = true
+                val account = oauth.completeAuthorization(callback)
+                _message.value = "Connected to Trakt as @${account.username}."
+                completed = true
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _error.value = error.message ?: "Trakt authentication failed."
+                completed = true
+            } finally {
+                if (completed && callbackPersisted) {
+                    try {
+                        settings.setSecret(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK, "")
+                    } catch (error: Exception) {
+                        _error.value = "Trakt sign-in finished, but its pending callback could not be cleared."
+                        android.util.Log.e(TAG, "Could not clear the completed Trakt callback.", error)
+                    }
+                }
+                _connecting.value = false
+                authorizationInFlight.finish()
+                activeCallback.set(null)
+                if (completed) _handledAuthorizationCallback.value = callbackValue
+                callbackMutex.unlock()
+            }
         }
     }
 
@@ -316,4 +419,8 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun callbackSetupMessage(): String =
         "Trakt connection needs a valid HTTPS callback URL. Configure traktRedirectUri for this build."
+
+    private companion object {
+        const val TAG = "TraktOAuth"
+    }
 }

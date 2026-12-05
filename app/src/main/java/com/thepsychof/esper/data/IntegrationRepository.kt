@@ -61,6 +61,7 @@ class IntegrationSettingsRepository(private val database: EsperDatabase) {
             database.preferenceDao().upsert(Preference(TRAKT_TOKEN_EXPIRY, expiresAt.toString(), now))
             database.preferenceDao().upsert(Preference(TRAKT_USERNAME, username, now))
             database.preferenceDao().upsert(Preference(TRAKT_ACCOUNT_ID, accountId, now))
+            database.preferenceDao().delete(TRAKT_PENDING_CALLBACK)
         }
     }
 
@@ -74,6 +75,7 @@ class IntegrationSettingsRepository(private val database: EsperDatabase) {
                 TRAKT_USERNAME,
                 TRAKT_ACCOUNT_ID,
                 TRAKT_PENDING_AUTH,
+                TRAKT_PENDING_CALLBACK,
                 LEGACY_TRAKT_CLIENT_ID,
             )) {
                 dao.delete(key)
@@ -113,6 +115,7 @@ class IntegrationSettingsRepository(private val database: EsperDatabase) {
         const val TRAKT_ACCOUNT_ID = "sync.trakt.account_id"
         const val TRAKT_LAST_SYNC_PREFIX = "sync.trakt.last_sync."
         const val TRAKT_PENDING_AUTH = "secret.trakt.pending_auth"
+        const val TRAKT_PENDING_CALLBACK = "secret.trakt.pending_callback"
         const val LEGACY_TRAKT_CLIENT_ID = "secret.trakt.client_id"
     }
 }

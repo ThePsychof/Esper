@@ -4,8 +4,10 @@ import com.thepsychof.esper.data.BrowseEntry
 import com.thepsychof.esper.data.Episode
 import com.thepsychof.esper.data.MediaFile
 import com.thepsychof.esper.data.Movie
+import com.thepsychof.esper.data.PlaybackStatus
 import com.thepsychof.esper.data.Season
 import com.thepsychof.esper.data.TvShow
+import com.thepsychof.esper.data.localEpisodesByShow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -92,6 +94,55 @@ class HomeEntryPresentationTest {
 
         assertEquals("Episode 05", homeEntryTitle(entry))
         assertEquals("The series · S?? E05", homeEntrySubtitle(entry))
+    }
+
+    @Test
+    fun homeShowCountsUseLocalEpisodesAndUpdateWithWatchStatusChanges() {
+        val entries = listOf(
+            showEpisodeEntry(fileId = 1, watched = true),
+            showEpisodeEntry(fileId = 2, watched = false),
+        )
+        val groupedEpisodes = localEpisodesByShow(entries)[9L].orEmpty()
+
+        assertEquals("1 / 2 episodes watched", homeShowEpisodeSubtitle(groupedEpisodes))
+
+        val unwatched = entries.map { entry ->
+            if (entry.file.id == 1L) {
+                entry.copy(status = PlaybackStatus(mediaFileId = 1, isWatched = false, updatedAt = 2))
+            } else {
+                entry
+            }
+        }
+        assertEquals(
+            "0 / 2 episodes watched",
+            homeShowEpisodeSubtitle(localEpisodesByShow(unwatched)[9L].orEmpty()),
+        )
+
+        val synchronized = unwatched.map { entry ->
+            entry.copy(status = PlaybackStatus(mediaFileId = entry.file.id, isWatched = true, updatedAt = 3))
+        }
+        assertEquals(
+            "2 / 2 episodes watched",
+            homeShowEpisodeSubtitle(localEpisodesByShow(synchronized)[9L].orEmpty()),
+        )
+    }
+
+    @Test
+    fun homeShowCountHandlesMissingEpisodeData() {
+        assertEquals("Episode count unavailable", homeShowEpisodeSubtitle(emptyList()))
+    }
+
+    private fun showEpisodeEntry(fileId: Long, watched: Boolean): BrowseEntry {
+        val file = mediaFile(fileId)
+        val show = TvShow(id = 9, title = "The series", normalizedTitle = "the series")
+        return BrowseEntry(
+            file = file,
+            movie = null,
+            episode = Episode(tvShowId = show.id, mediaFileId = file.id, episodeNumber = fileId.toInt()),
+            show = show,
+            season = null,
+            status = PlaybackStatus(mediaFileId = file.id, isWatched = watched, updatedAt = 1),
+        )
     }
 
     private fun mediaFile(id: Long) = MediaFile(
