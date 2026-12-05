@@ -29,6 +29,10 @@ enum class EsperGlyph {
     PAUSE,
     BACK,
     CHECK,
+    ERROR,
+    WARNING,
+    INFO,
+    CLOSE,
     EXPAND,
     COLLAPSE,
     FULLSCREEN,
@@ -180,6 +184,31 @@ fun EsperIcon(
             EsperGlyph.CHECK -> {
                 line(0.2f, 0.52f, 0.42f, 0.73f)
                 line(0.42f, 0.73f, 0.82f, 0.27f)
+            }
+            EsperGlyph.ERROR -> {
+                drawCircle(tint, radius = w * 0.34f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                line(0.5f, 0.3f, 0.5f, 0.57f)
+                drawCircle(tint, radius = w * 0.04f, center = Offset(w * 0.5f, h * 0.72f))
+            }
+            EsperGlyph.WARNING -> {
+                val triangle = Path().apply {
+                    moveTo(w * 0.5f, h * 0.14f)
+                    lineTo(w * 0.9f, h * 0.82f)
+                    lineTo(w * 0.1f, h * 0.82f)
+                    close()
+                }
+                drawPath(triangle, tint, style = stroke)
+                line(0.5f, 0.38f, 0.5f, 0.6f)
+                drawCircle(tint, radius = w * 0.04f, center = Offset(w * 0.5f, h * 0.72f))
+            }
+            EsperGlyph.INFO -> {
+                drawCircle(tint, radius = w * 0.36f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                drawCircle(tint, radius = w * 0.04f, center = Offset(w * 0.5f, h * 0.31f))
+                line(0.5f, 0.44f, 0.5f, 0.7f)
+            }
+            EsperGlyph.CLOSE -> {
+                line(0.25f, 0.25f, 0.75f, 0.75f)
+                line(0.75f, 0.25f, 0.25f, 0.75f)
             }
             EsperGlyph.EXPAND -> {
                 line(0.18f, 0.42f, 0.18f, 0.18f)

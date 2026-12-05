@@ -40,6 +40,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun clearMessage() {
+        _message.value = null
+    }
+
     private suspend fun runOperation(operation: suspend () -> String) {
         operationMutex.withLock {
             _loading.value = true

@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +47,8 @@ data class AppRefreshUiState(
     val message: String? = null,
 )
 
+internal fun AppRefreshUiState.withoutResultMessage(): AppRefreshUiState = copy(message = null)
+
 class AppRefreshViewModel(application: Application) : AndroidViewModel(application) {
     private val database = DatabaseProvider.get(application)
     private val libraryRepository = LibraryRepository(application.applicationContext, database)
@@ -56,6 +59,10 @@ class AppRefreshViewModel(application: Application) : AndroidViewModel(applicati
     private val _metadataIdentification = MutableStateFlow(MetadataIdentificationUiState())
     val metadataIdentification: StateFlow<MetadataIdentificationUiState> =
         _metadataIdentification.asStateFlow()
+
+    fun consumeMessage() {
+        _state.update { it.withoutResultMessage() }
+    }
 
     fun refresh() = viewModelScope.launch {
         if (!operationMutex.tryLock()) return@launch

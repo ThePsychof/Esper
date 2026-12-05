@@ -179,7 +179,10 @@ fun LibraryScreen(
             items(files, key = { "media-${it.id}" }) { file ->
                 val parsed = FilenameParser.parse(file.displayName)
                 Card(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable { onPlay(file) },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable {
+                        viewModel.clearMessage()
+                        onPlay(file)
+                    },
                     colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
                     shape = MaterialTheme.shapes.medium,
                 ) {

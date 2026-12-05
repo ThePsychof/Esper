@@ -25,7 +25,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,6 +53,9 @@ import com.thepsychof.esper.R
 import com.thepsychof.esper.ui.theme.EsperColors
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
+import com.thepsychof.esper.ui.components.EsperNotificationType
+import com.thepsychof.esper.ui.components.EsperSnackbarHost
+import com.thepsychof.esper.ui.components.showEsperSnackbar
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -90,19 +92,40 @@ fun EsperApp(
     val updateViewModel: UpdateViewModel = viewModel()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var lastPresentedRefreshNotice by remember { mutableStateOf<String?>(null) }
     val backStackEntry = navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry.value?.destination
     val isImmersive = currentDestination?.route?.startsWith("player") == true ||
         currentDestination?.route?.startsWith("details") == true
     var pendingTraktCallback by remember { mutableStateOf<Uri?>(null) }
 
-    LaunchedEffect(refreshState.error, refreshState.message) {
-        (refreshState.error ?: refreshState.message)?.let { snackbarHostState.showSnackbar(it) }
+    LaunchedEffect(refreshState.error, refreshState.message, isImmersive) {
+        if (refreshState.error == null && refreshState.message == null) {
+            lastPresentedRefreshNotice = null
+        }
+        if (isImmersive) {
+            appRefreshViewModel.consumeMessage()
+            return@LaunchedEffect
+        }
+        (refreshState.error ?: refreshState.message)?.takeIf {
+            it != lastPresentedRefreshNotice
+        }?.let {
+            lastPresentedRefreshNotice = it
+            snackbarHostState.showEsperSnackbar(
+                it,
+                if (refreshState.error != null) {
+                    EsperNotificationType.ERROR
+                } else {
+                    EsperNotificationType.SUCCESS
+                },
+            )
+            appRefreshViewModel.consumeMessage()
+        }
     }
 
     LaunchedEffect(updateState.error) {
         updateState.error?.let {
-            snackbarHostState.showSnackbar(it)
+            snackbarHostState.showEsperSnackbar(it, EsperNotificationType.ERROR)
             updateViewModel.consumeError()
         }
     }
@@ -113,11 +136,7 @@ fun EsperApp(
 
     fun openRootDestination(route: String) {
         navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
-            launchSingleTop = true
-            restoreState = true
+            openMainNavigationRoot(navController.graph.findStartDestination().id)
         }
     }
 
@@ -125,15 +144,14 @@ fun EsperApp(
         if (traktAuthorizationCallback != null) {
             pendingTraktCallback = traktAuthorizationCallback
             if (currentDestination?.route != "sync") {
-                navController.navigate("sync") { launchSingleTop = true }
+                openRootDestination("sync")
             }
         }
     }
 
     fun openPlayer(uri: String, title: String, mediaFileId: Long? = null) {
-        navController.navigate(
-            "player?uri=${Uri.encode(uri)}&title=${Uri.encode(title)}&mediaFileId=${mediaFileId ?: -1}",
-        )
+        appRefreshViewModel.consumeMessage()
+        navController.navigate(playerRoute(uri, title, mediaFileId) { Uri.encode(it) })
     }
     fun openDetails(mediaFileId: Long) {
         navController.navigate("details/$mediaFileId")
@@ -142,7 +160,7 @@ fun EsperApp(
     Scaffold(
         modifier = modifier,
         contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { EsperSnackbarHost(snackbarHostState) },
         topBar = {
             if (!isImmersive) {
                 MainTopBar(
@@ -153,7 +171,7 @@ fun EsperApp(
                         openRootDestination("library")
                     },
                     onOpenSync = {
-                        navController.navigate("sync") { launchSingleTop = true }
+                        openRootDestination("sync")
                     },
                     isRefreshing = refreshState.running,
                     refreshStage = refreshState.stage,

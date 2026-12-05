@@ -18,6 +18,8 @@ object EsperColors {
     val Text = Color(0xFFF5F7FF)
     val Muted = Color(0xFFA0A6B8)
     val Error = Color(0xFFFF647C)
+    val Warning = Color(0xFFFFC857)
+    val WarningOnLight = Color(0xFF8A5700)
 }
 
 private val EsperColorScheme = darkColorScheme(
