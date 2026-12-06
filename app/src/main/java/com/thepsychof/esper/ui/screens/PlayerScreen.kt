@@ -156,6 +156,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.Date
+import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -281,7 +282,32 @@ internal fun playerVisibleVideoFrameBounds(
     }
 }
 
+private val originalDisplayCutoutModes = WeakHashMap<Window, Int>()
+
 private fun setPlayerSystemBars(window: Window, hidden: Boolean) {
+    if (hidden) {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val attributes = window.attributes
+            originalDisplayCutoutModes.putIfAbsent(
+                window,
+                attributes.layoutInDisplayCutoutMode,
+            )
+            attributes.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            window.attributes = attributes
+        }
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        originalDisplayCutoutModes.remove(window)?.let { originalMode ->
+            val attributes = window.attributes
+            attributes.layoutInDisplayCutoutMode = originalMode
+            window.attributes = attributes
+        }
+    }
+
     val controller = WindowCompat.getInsetsController(window, window.decorView)
     controller.systemBarsBehavior = if (hidden) {
         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -293,6 +319,22 @@ private fun setPlayerSystemBars(window: Window, hidden: Boolean) {
     } else {
         controller.show(WindowInsetsCompat.Type.systemBars())
     }
+}
+
+internal fun playerSubtitleControlClearancePx(
+    frameBottomPx: Float,
+    viewportHeightPx: Float,
+    controlBarHeightPx: Float,
+    gapPx: Float,
+): Float {
+    if (!frameBottomPx.isFinite() || !viewportHeightPx.isFinite() ||
+        !controlBarHeightPx.isFinite() || !gapPx.isFinite()
+    ) return 0f
+    return maxOf(
+        0f,
+        frameBottomPx - viewportHeightPx + controlBarHeightPx.coerceAtLeast(0f) +
+            gapPx.coerceAtLeast(0f),
+    )
 }
 
 private fun currentPlaybackBrightness(activity: Activity?): Float {
@@ -951,7 +993,6 @@ fun PlayerScreen(
                                         }
                                         if (!locked) {
                                             gestureInProgress = true
-                                            markInteraction()
                                         }
                                     }
                                 }
@@ -1030,7 +1071,6 @@ fun PlayerScreen(
                         if (dragging) {
                             gestureInProgress = false
                             gestureMode = null
-                            markInteraction()
                         }
                     }
                 }
@@ -1285,6 +1325,9 @@ fun PlayerScreen(
             externalSubtitleText = viewModel.externalSubtitleText,
             useExternalSubtitle = state.isExternalSubtitleActive,
             videoFrameBounds = videoFrameBounds,
+            viewportHeightPx = viewportHeightPx,
+            controlsDisplayed = controlsDisplayed,
+            compact = compact,
             settings = playerSettings,
         )
 
@@ -1770,6 +1813,9 @@ private fun PlayerSubtitleOverlay(
     externalSubtitleText: StateFlow<String?>,
     useExternalSubtitle: Boolean,
     videoFrameBounds: PlayerVideoFrameBounds?,
+    viewportHeightPx: Float,
+    controlsDisplayed: Boolean,
+    compact: Boolean,
     settings: PlayerSettings,
 ) {
     val externalText by externalSubtitleText.collectAsStateWithLifecycle()
@@ -1787,7 +1833,20 @@ private fun PlayerSubtitleOverlay(
         .takeIf(Float::isFinite)
         ?.coerceIn(0.05f, 0.45f)
         ?: 0.14f
-    val bottomPadding = frameHeight * subtitlePosition
+    val controlsHeight = if (controlsDisplayed) {
+        if (compact) 190.dp else 220.dp
+    } else {
+        0.dp
+    }
+    val controlsClearance = with(density) {
+        playerSubtitleControlClearancePx(
+            frameBottomPx = bounds.bottomPx,
+            viewportHeightPx = viewportHeightPx,
+            controlBarHeightPx = controlsHeight.toPx(),
+            gapPx = 8.dp.toPx(),
+        ).toDp()
+    }
+    val bottomPadding = maxOf(frameHeight * subtitlePosition, controlsClearance)
     Box(Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
