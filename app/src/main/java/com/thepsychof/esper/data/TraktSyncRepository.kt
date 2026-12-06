@@ -110,16 +110,19 @@ class TraktSyncRepository(
                     show != null -> show.title
                     else -> "Unavailable media · ${event.mediaFileId}"
                 }
+                val eventEpisodeNumber = episode?.let { event.episodeNumberOr(it.episodeNumber) }
                 val subtitle = when {
                     movie != null -> movie.year?.toString()
-                    episode != null -> buildString {
+                    episode != null && eventEpisodeNumber != null -> buildString {
                         if (seasonNumber != null) {
                             append("S")
                             append(seasonNumber.toString().padStart(2, '0'))
                         }
                         append("E")
-                        append(episode.episodeNumber.toString().padStart(2, '0'))
-                        episode.title?.takeIf(String::isNotBlank)?.let {
+                        append(eventEpisodeNumber.toString().padStart(2, '0'))
+                        episode.title?.takeIf {
+                            it.isNotBlank() && eventEpisodeNumber == episode.episodeNumber
+                        }?.let {
                             append(" · ")
                             append(it)
                         }
@@ -129,7 +132,7 @@ class TraktSyncRepository(
                 val hasIdentifier = when {
                     movie != null -> movie.traktIdentifiers().isNotEmpty
                     episode != null -> show?.traktIdentifiers()?.isNotEmpty == true &&
-                        seasonNumber != null && seasonNumber >= 0 && episode.episodeNumber > 0
+                        seasonNumber != null && seasonNumber >= 0 && (eventEpisodeNumber ?: 0) > 0
                     else -> false
                 }
                 TraktWatchEventItem(

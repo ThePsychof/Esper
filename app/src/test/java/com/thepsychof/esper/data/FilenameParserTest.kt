@@ -13,7 +13,20 @@ class FilenameParserTest {
         assertEquals("The Office", result.title)
         assertEquals(2, result.season)
         assertEquals(3, result.episode)
+        assertEquals(emptyList<Int>(), result.additionalEpisodes)
         assertEquals(0.96f, result.confidence)
+    }
+
+    @Test
+    fun parsesCombinedSeasonEpisodeMarkerAndPreservesTheFirstEpisode() {
+        val result = FilenameParser.parse("Joey.S02E03E04.720p.mkv")
+
+        assertEquals(MediaKind.TV_EPISODE, result.kind)
+        assertEquals("Joey", result.title)
+        assertEquals(2, result.season)
+        assertEquals(3, result.episode)
+        assertEquals(listOf(4), result.additionalEpisodes)
+        assertEquals("E03 & E04", episodeIdentifier(result.episode!!, result.additionalEpisodes))
     }
 
     @Test

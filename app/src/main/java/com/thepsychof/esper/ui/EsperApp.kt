@@ -95,8 +95,10 @@ fun EsperApp(
     var lastPresentedRefreshNotice by remember { mutableStateOf<String?>(null) }
     val backStackEntry = navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry.value?.destination
-    val isImmersive = currentDestination?.route?.startsWith("player") == true ||
+    val isPlayerDestination = currentDestination?.route?.startsWith("player") == true
+    val isImmersive = isPlayerDestination ||
         currentDestination?.route?.startsWith("details") == true
+    var playerFullscreen by remember { mutableStateOf(false) }
     var pendingTraktCallback by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(refreshState.error, refreshState.message, isImmersive) {
@@ -159,7 +161,11 @@ fun EsperApp(
 
     Scaffold(
         modifier = modifier,
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = if (isPlayerDestination && playerFullscreen) {
+            WindowInsets(0, 0, 0, 0)
+        } else {
+            WindowInsets.safeDrawing
+        },
         snackbarHost = { EsperSnackbarHost(snackbarHostState) },
         topBar = {
             if (!isImmersive) {
@@ -303,6 +309,7 @@ fun EsperApp(
                     uri = entry.arguments?.getString("uri").orEmpty(),
                     title = entry.arguments?.getString("title") ?: "Video",
                     mediaFileId = entry.arguments?.getLong("mediaFileId")?.takeIf { it > 0 },
+                    onFullscreenChanged = { playerFullscreen = it },
                     onBack = { navController.popBackStack() },
                     onPlayNext = { file ->
                         navController.popBackStack()

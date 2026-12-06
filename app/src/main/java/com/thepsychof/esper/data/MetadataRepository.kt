@@ -87,10 +87,19 @@ data class MetadataRefreshResult(
     val firstFailure: String?,
 )
 
+enum class FileMetadataIdentificationResult {
+    IDENTIFIED,
+    NO_CONFIDENT_MATCH,
+    NOT_CLASSIFIED,
+}
+
 internal data class TmdbCandidateMatch(
     val candidate: TmdbCandidate?,
     val ambiguous: Boolean,
 )
+
+internal fun automaticIdentificationFileIds(files: List<MediaFile>): Set<Long> =
+    files.filterNot { it.identificationLocked }.mapTo(hashSetOf()) { it.id }
 
 internal fun matchTmdbCandidate(
     title: String,
@@ -261,6 +270,71 @@ class MetadataRepository(
 
     private val cacheLifetimeMs = 30L * 24 * 60 * 60 * 1000
 
+    suspend fun retryFileIdentification(mediaFileId: Long): FileMetadataIdentificationResult {
+        val movie = database.movieDao().findByMediaFileId(mediaFileId)
+        if (movie != null) {
+            val tmdbId = movie.tmdbId
+            if (tmdbId != null) {
+                val candidate = tmdbRequestMutex.withLock {
+                    limitedRequest { client.details(tmdbId, MediaKind.MOVIE) }
+                } ?: return FileMetadataIdentificationResult.NO_CONFIDENT_MATCH
+                database.movieDao().update(
+                    movie.copy(
+                        overview = candidate.overview ?: movie.overview,
+                        posterPath = candidate.posterPath ?: movie.posterPath,
+                        backdropPath = candidate.backdropPath ?: movie.backdropPath,
+                        releaseDate = candidate.releaseDate ?: movie.releaseDate,
+                        metadataUpdatedAt = now(),
+                    ),
+                )
+                return FileMetadataIdentificationResult.IDENTIFIED
+            }
+            val match = matchTmdbCandidate(movie.title, movie.year, search(movie.title, movie.year, MediaKind.MOVIE))
+            val candidate = match.candidate ?: return FileMetadataIdentificationResult.NO_CONFIDENT_MATCH
+            return if (identifyUnmatchedMovie(movie.id, candidate)) {
+                FileMetadataIdentificationResult.IDENTIFIED
+            } else {
+                FileMetadataIdentificationResult.NO_CONFIDENT_MATCH
+            }
+        }
+
+        val episode = database.episodeDao().findByMediaFileId(mediaFileId)
+            ?: return FileMetadataIdentificationResult.NOT_CLASSIFIED
+        val show = database.tvShowDao().findById(episode.tvShowId)
+            ?: return FileMetadataIdentificationResult.NOT_CLASSIFIED
+        val tmdbId = show.tmdbId
+        if (tmdbId != null) {
+            val candidate = tmdbRequestMutex.withLock {
+                limitedRequest { client.details(tmdbId, MediaKind.TV_EPISODE) }
+            } ?: return FileMetadataIdentificationResult.NO_CONFIDENT_MATCH
+            database.tvShowDao().update(
+                show.copy(
+                    overview = candidate.overview ?: show.overview,
+                    posterPath = candidate.posterPath ?: show.posterPath,
+                    backdropPath = candidate.backdropPath ?: show.backdropPath,
+                    firstAirDate = candidate.releaseDate ?: show.firstAirDate,
+                    metadataUpdatedAt = now(),
+                ),
+            )
+        } else {
+            val year = show.firstAirDate?.take(4)?.toIntOrNull()
+            val match = matchTmdbCandidate(show.title, year, search(show.title, year, MediaKind.TV_EPISODE))
+            val candidate = match.candidate ?: return FileMetadataIdentificationResult.NO_CONFIDENT_MATCH
+            database.tvShowDao().update(
+                show.copy(
+                    tmdbId = candidate.id,
+                    overview = candidate.overview,
+                    posterPath = candidate.posterPath,
+                    backdropPath = candidate.backdropPath,
+                    firstAirDate = candidate.releaseDate,
+                    metadataUpdatedAt = now(),
+                ),
+            )
+        }
+        refreshEpisodeMetadataForFile(mediaFileId)
+        return FileMetadataIdentificationResult.IDENTIFIED
+    }
+
     suspend fun search(query: String, year: Int?, kind: MediaKind): List<TmdbCandidate> {
         require(query.isNotBlank()) { "Enter a title to identify." }
         val key = searchCacheKey(query, year, kind)
@@ -355,13 +429,14 @@ class MetadataRepository(
     suspend fun identifyPendingLibrary(
         onProgress: (MetadataIdentificationProgress) -> Unit,
     ): MetadataIdentificationResult {
-        val availableFileIds = database.mediaFileDao().getAvailable().mapTo(hashSetOf()) { it.id }
+        val availableFiles = database.mediaFileDao().getAvailable()
+        val automaticFileIds = automaticIdentificationFileIds(availableFiles)
         val pendingMovies = database.movieDao().getAll()
-            .filter { it.tmdbId == null && it.mediaFileId in availableFileIds }
+            .filter { it.tmdbId == null && it.mediaFileId in automaticFileIds }
             .map { PendingLookup(it.id, MediaKind.MOVIE, it.title, it.year) }
 
         val availableEpisodes = database.episodeDao().getAll()
-            .filter { it.mediaFileId in availableFileIds }
+            .filter { it.mediaFileId in automaticFileIds }
         val showsWithAvailableEpisodes = availableEpisodes.mapTo(hashSetOf()) { it.tvShowId }
         val pendingShows = database.tvShowDao().getAll()
             .filter { it.tmdbId == null && it.id in showsWithAvailableEpisodes }
@@ -578,6 +653,22 @@ class MetadataRepository(
 
     suspend fun refreshEpisodeMetadata(showId: Long) {
         refreshEpisodeMetadata(showId, null)
+    }
+
+    private suspend fun refreshEpisodeMetadataForFile(mediaFileId: Long) {
+        val episodeDao = database.episodeDao()
+        val episode = episodeDao.findByMediaFileId(mediaFileId) ?: return
+        val season = episode.seasonId?.let { database.seasonDao().findById(it) } ?: return
+        val show = database.tvShowDao().findById(episode.tvShowId) ?: return
+        val tmdbId = show.tmdbId ?: return
+        val metadata = tmdbRequestMutex.withLock {
+            limitedRequest { client.episodeMetadata(tmdbId, season.seasonNumber) }
+        }[episode.episodeNumber] ?: return
+        val title = metadata.title ?: episode.title
+        val stillPath = metadata.stillPath ?: episode.stillPath
+        if (episode.title != title || episode.stillPath != stillPath) {
+            episodeDao.update(episode.copy(title = title, stillPath = stillPath))
+        }
     }
 
     private suspend fun refreshEpisodeMetadata(

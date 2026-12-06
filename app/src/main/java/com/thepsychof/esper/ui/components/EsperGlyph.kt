@@ -25,6 +25,7 @@ enum class EsperGlyph {
     REFRESH,
     ADD,
     SEARCH,
+    EDIT,
     PLAY,
     PAUSE,
     BACK,
@@ -162,6 +163,17 @@ fun EsperIcon(
             EsperGlyph.SEARCH -> {
                 drawCircle(tint, radius = w * 0.28f, center = Offset(w * 0.43f, h * 0.42f), style = stroke)
                 line(0.63f, 0.63f, 0.86f, 0.86f)
+            }
+            EsperGlyph.EDIT -> {
+                val pencil = Path().apply {
+                    moveTo(w * 0.25f, h * 0.7f)
+                    lineTo(w * 0.68f, h * 0.27f)
+                    lineTo(w * 0.82f, h * 0.41f)
+                    lineTo(w * 0.39f, h * 0.84f)
+                    close()
+                }
+                drawPath(pencil, tint, style = stroke)
+                line(0.2f, 0.82f, 0.38f, 0.8f)
             }
             EsperGlyph.PLAY -> {
                 val triangle = Path().apply {

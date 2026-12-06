@@ -140,6 +140,7 @@ import com.thepsychof.esper.data.PlaybackQueueItem
 import com.thepsychof.esper.data.PlayerSettings
 import com.thepsychof.esper.data.PlaybackStatus
 import com.thepsychof.esper.data.WatchState
+import com.thepsychof.esper.data.episodeIdentifier
 import com.thepsychof.esper.ui.components.ArtworkImage
 import com.thepsychof.esper.ui.components.ArtworkRequest
 import com.thepsychof.esper.ui.components.ArtworkRequests
@@ -436,6 +437,7 @@ fun PlayerScreen(
     uri: String,
     title: String,
     mediaFileId: Long?,
+    onFullscreenChanged: (Boolean) -> Unit,
     onBack: () -> Unit,
     onPlayNext: (MediaFile) -> Unit,
     modifier: Modifier = Modifier,
@@ -637,6 +639,9 @@ fun PlayerScreen(
         autoAdvanceCancelled = false
         locked = false
         viewModel.open(uri, mediaFileId)
+    }
+    LaunchedEffect(fullscreen) {
+        onFullscreenChanged(fullscreen)
     }
     LaunchedEffect(state.isPlaying, locked) {
         if (!state.isPlaying && !locked) controlsVisible = true
@@ -1150,6 +1155,7 @@ fun PlayerScreen(
                 tracksExpanded = showTracksMenu,
                 subtitleFontSizeSp = playerSettings.subtitleFontSizeSp,
                 showRemainingTime = showRemainingTime,
+                episodeCount = state.episodeInfo?.let { 1 + it.additionalEpisodeNumbers.size } ?: 1,
                 sliderPosition = sliderPosition ?: state.positionMs,
                 fitMode = screenFitMode,
                 onBack = {
@@ -2045,6 +2051,7 @@ private fun PlayerControlsOverlay(
     tracksExpanded: Boolean,
     subtitleFontSizeSp: Float,
     showRemainingTime: Boolean,
+    episodeCount: Int,
     sliderPosition: Long,
     fitMode: ScreenFitMode,
     onBack: () -> Unit,
@@ -2265,6 +2272,7 @@ private fun PlayerControlsOverlay(
             VlcTimeline(
                 position = sliderPosition,
                 duration = duration,
+                episodeCount = episodeCount,
                 onSeekTo = onSeekTo,
                 onSeekFinished = onSeekFinished,
                 modifier = Modifier.semantics {
@@ -2533,6 +2541,7 @@ private fun VlcQuickAction(
 private fun VlcTimeline(
     position: Long,
     duration: Long,
+    episodeCount: Int,
     onSeekTo: (Long) -> Unit,
     onSeekFinished: () -> Unit,
     modifier: Modifier = Modifier,
@@ -2609,6 +2618,16 @@ private fun VlcTimeline(
                     strokeWidth = 2.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
+            }
+            if (duration > 0 && episodeCount > 1) {
+                for (boundary in 1 until episodeCount) {
+                    val boundaryX = startX + (endX - startX) * boundary / episodeCount
+                    drawCircle(
+                        color = EsperColors.Cyan.copy(alpha = 0.78f),
+                        radius = 2.dp.toPx(),
+                        center = Offset(boundaryX, centerY),
+                    )
+                }
             }
             drawCircle(
                 color = EsperColors.Text,
@@ -2987,7 +3006,7 @@ private fun subtitleFontFamily(family: String): FontFamily =
 
 private fun episodeLine(info: com.thepsychof.esper.data.EpisodePlaybackInfo): String {
     val season = info.seasonNumber?.let { "S${it.toString().padStart(2, '0')}" }
-    val episode = "E${info.episodeNumber.toString().padStart(2, '0')}"
+    val episode = episodeIdentifier(info.episodeNumber, info.additionalEpisodeNumbers)
     return listOfNotNull(season, episode, info.episodeTitle).joinToString(" · ")
 }
 

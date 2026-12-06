@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TmdbArtworkReference::class,
         Preference::class,
     ],
-    version = 7,
+    version = 9,
     exportSchema = true,
 )
 abstract class EsperDatabase : RoomDatabase() {
@@ -192,6 +192,19 @@ abstract class EsperDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE Episode ADD COLUMN additionalEpisodeNumbers TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE WatchEvent ADD COLUMN episodeNumber INTEGER DEFAULT NULL")
+            }
+        }
+
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE MediaFile ADD COLUMN identificationLocked INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var instance: EsperDatabase? = null
 
@@ -208,6 +221,8 @@ abstract class EsperDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
+                    MIGRATION_7_8,
+                    MIGRATION_8_9,
                 )
                     .build().also { instance = it }
             }

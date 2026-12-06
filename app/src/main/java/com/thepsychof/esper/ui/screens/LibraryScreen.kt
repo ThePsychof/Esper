@@ -12,36 +12,58 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.thepsychof.esper.data.BrowseEntry
 import com.thepsychof.esper.data.FilenameParser
+import com.thepsychof.esper.data.ManualMediaIdentification
 import com.thepsychof.esper.data.MediaFile
 import com.thepsychof.esper.data.MediaKind
 import com.thepsychof.esper.data.MetadataReviewItem
 import com.thepsychof.esper.data.SelectedFolder
 import com.thepsychof.esper.data.TmdbCandidate
+import com.thepsychof.esper.data.episodeIdentifier
+import com.thepsychof.esper.data.episodeNumbers
 import com.thepsychof.esper.ui.AppRefreshViewModel
 import com.thepsychof.esper.ui.LibraryViewModel
 import com.thepsychof.esper.ui.MetadataIdentificationUiState
 import com.thepsychof.esper.ui.components.ContentHeading
+import com.thepsychof.esper.ui.components.EsperGlyph
+import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.components.EmptyCinemaState
 import com.thepsychof.esper.ui.components.NeonPullToRefreshBox
 import com.thepsychof.esper.ui.theme.EsperColors
@@ -58,15 +80,23 @@ fun LibraryScreen(
     val context = LocalContext.current
     val folders by viewModel.folders.collectAsStateWithLifecycle(initialValue = emptyList())
     val files by viewModel.mediaFiles.collectAsStateWithLifecycle(initialValue = emptyList())
+    val entries by viewModel.entries.collectAsStateWithLifecycle()
+    val identificationOperations by viewModel.identificationOperations.collectAsStateWithLifecycle()
+    val identificationFeedback by viewModel.identificationFeedback.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val refreshState by appRefreshViewModel.state.collectAsStateWithLifecycle()
     val metadataState by appRefreshViewModel.metadataIdentification.collectAsStateWithLifecycle()
-    val identifiedCount = files.count {
-        FilenameParser.parse(it.displayName).kind != MediaKind.UNKNOWN
-    }
+    val entriesByFileId = entries.associateBy { it.file.id }
+    val identifiedFileIds = entries.filterNot { it.isUnknown }.mapTo(hashSetOf()) { it.file.id }
+    val identifiedCount = files.count { it.id in identifiedFileIds }
     val unknownCount = files.size - identifiedCount
+    var editingFile by remember { mutableStateOf<MediaFile?>(null) }
+    var pendingFolderRemoval by remember { mutableStateOf<SelectedFolder?>(null) }
+    val editingTarget = editingFile?.let { file ->
+        file to entriesByFileId[file.id]
+    }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             val read = context.checkUriPermission(
@@ -165,7 +195,9 @@ fun LibraryScreen(
                 }
             }
             items(folders, key = { "folder-${it.id}" }) { folder ->
-                FolderRow(folder)
+                FolderRow(folder, enabled = !loading && !refreshState.running) {
+                    pendingFolderRemoval = folder
+                }
             }
             item { ContentHeading("Local files", trailing = "${files.size} available") }
             if (files.isEmpty() && folders.isNotEmpty() && !loading) {
@@ -177,7 +209,9 @@ fun LibraryScreen(
                 }
             }
             items(files, key = { "media-${it.id}" }) { file ->
-                val parsed = FilenameParser.parse(file.displayName)
+                val entry = entriesByFileId[file.id]
+                val busy = file.id in identificationOperations
+                val feedback = identificationFeedback[file.id]
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable {
                         viewModel.clearMessage()
@@ -186,31 +220,292 @@ fun LibraryScreen(
                     colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
                     shape = MaterialTheme.shapes.medium,
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(file.displayName, style = MaterialTheme.typography.titleSmall, color = EsperColors.Text)
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    file.displayName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = EsperColors.Text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    entry?.identificationLabel() ?: file.mimeType ?: "Local video",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (entry?.isUnknown == false) EsperColors.Cyan else EsperColors.Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                if (busy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.padding(horizontal = 8.dp).size(18.dp),
+                                        color = EsperColors.Cyan,
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    IconButton(
+                                        onClick = { viewModel.retryIdentification(file.id) },
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .semantics {
+                                                contentDescription = "Retry identification for ${file.displayName}"
+                                            },
+                                    ) {
+                                        EsperIcon(
+                                            EsperGlyph.REFRESH,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = EsperColors.Cyan,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { editingFile = file },
+                                    enabled = !busy,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .semantics {
+                                            contentDescription = "Edit identification for ${file.displayName}"
+                                        },
+                                ) {
+                                    EsperIcon(
+                                        EsperGlyph.EDIT,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = EsperColors.Muted,
+                                    )
+                                }
+                                Text(
+                                    if (entry?.isUnknown == false) "Identified" else "Needs match",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (entry?.isUnknown == false) EsperColors.Cyan else EsperColors.Violet,
+                                    modifier = Modifier.padding(start = 4.dp),
+                                )
+                            }
+                        }
+                        (feedback?.error ?: feedback?.message)?.let { status ->
                             Text(
-                                file.mimeType ?: "Local video",
+                                status,
+                                modifier = Modifier.padding(top = 6.dp),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = EsperColors.Muted,
+                                color = if (feedback?.error != null) EsperColors.Error else EsperColors.Cyan,
                             )
                         }
-                        Text(
-                            if (parsed.kind == MediaKind.UNKNOWN) "Needs match" else "Identified",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (parsed.kind == MediaKind.UNKNOWN) EsperColors.Violet else EsperColors.Cyan,
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
                     }
                 }
             }
             item { androidx.compose.foundation.layout.Spacer(Modifier.padding(bottom = 20.dp)) }
         }
+        editingTarget?.let { (file, entry) ->
+            ManualIdentificationDialog(
+                file = file,
+                entry = entry,
+                onDismiss = { editingFile = null },
+                onSave = { identification ->
+                    viewModel.saveManualIdentification(file.id, identification)
+                    editingFile = null
+                },
+            )
+        }
+        pendingFolderRemoval?.let { folder ->
+            AlertDialog(
+                onDismissRequest = { pendingFolderRemoval = null },
+                title = { Text("Remove folder from Esper?") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Remove ${folder.displayName} and its indexed media from this library?")
+                        Text(
+                            "This will not delete the folder or any media files from your device.",
+                            color = EsperColors.Muted,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.removeFolder(folder.id)
+                            pendingFolderRemoval = null
+                        },
+                        enabled = !loading && !refreshState.running,
+                    ) { Text("Remove folder") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingFolderRemoval = null }) { Text("Cancel") }
+                },
+            )
+        }
     }
+}
+
+private fun BrowseEntry.identificationLabel(): String = when {
+    movie != null -> buildString {
+        append("Movie · ")
+        append(movie.title)
+        movie.year?.let { append(" ($it)") }
+    }
+    episode != null -> buildString {
+        append(show?.title ?: "TV show")
+        append(" · S")
+        append((season?.seasonNumber ?: 0).toString().padStart(2, '0'))
+        append(episodeIdentifier(episode.episodeNumber, episode.episodeNumbers().drop(1)))
+    }
+    else -> "Needs match"
+}
+
+@Composable
+private fun ManualIdentificationDialog(
+    file: MediaFile,
+    entry: BrowseEntry?,
+    onDismiss: () -> Unit,
+    onSave: (ManualMediaIdentification) -> Unit,
+) {
+    val parsed = remember(file.id) { FilenameParser.parse(file.displayName) }
+    val initialKind = when {
+        entry?.movie != null -> MediaKind.MOVIE
+        entry?.episode != null -> MediaKind.TV_EPISODE
+        parsed.kind != MediaKind.UNKNOWN -> parsed.kind
+        else -> MediaKind.UNKNOWN
+    }
+    var kind by remember(file.id, initialKind) { mutableStateOf(initialKind) }
+    var title by remember(file.id, entry?.movie?.title, entry?.show?.title) {
+        mutableStateOf(entry?.movie?.title ?: entry?.show?.title ?: parsed.title.orEmpty())
+    }
+    var year by remember(file.id, entry?.movie?.year, parsed.year) {
+        mutableStateOf((entry?.movie?.year ?: parsed.year)?.toString().orEmpty())
+    }
+    var season by remember(file.id, entry?.season?.seasonNumber, parsed.season) {
+        mutableStateOf((entry?.season?.seasonNumber ?: parsed.season)?.toString().orEmpty())
+    }
+    var episode by remember(file.id, entry?.episode?.episodeNumber, parsed.episode) {
+        mutableStateOf((entry?.episode?.episodeNumber ?: parsed.episode)?.toString().orEmpty())
+    }
+    var additionalEpisodes by remember(file.id, entry?.episode?.additionalEpisodeNumbers, parsed.additionalEpisodes) {
+        mutableStateOf(
+            (entry?.episode?.episodeNumbers()?.drop(1) ?: parsed.additionalEpisodes)
+                .joinToString(", "),
+        )
+    }
+    val parsedYear = year.toIntOrNull()
+    val parsedSeason = season.toIntOrNull()
+    val parsedEpisode = episode.toIntOrNull()
+    val extraTokens = additionalEpisodes.split(Regex("[, &]+")).filter(String::isNotBlank)
+    val parsedExtras = extraTokens.map(String::toIntOrNull)
+    val valid = when (kind) {
+        MediaKind.MOVIE -> title.isNotBlank() &&
+            (year.isBlank() || parsedYear != null && parsedYear > 0)
+        MediaKind.TV_EPISODE -> title.isNotBlank() &&
+            parsedSeason != null && parsedSeason >= 0 &&
+            parsedEpisode != null && parsedEpisode > 0 &&
+            parsedExtras.all { it != null && it > 0 }
+        MediaKind.UNKNOWN -> true
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit identification") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(file.displayName, style = MaterialTheme.typography.bodySmall, color = EsperColors.Muted)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        MediaKind.MOVIE to "Movie",
+                        MediaKind.TV_EPISODE to "TV episode",
+                        MediaKind.UNKNOWN to "Unclassified",
+                    ).forEach { (value, label) ->
+                        FilterChip(
+                            selected = kind == value,
+                            onClick = { kind = value },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                if (kind != MediaKind.UNKNOWN) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text(if (kind == MediaKind.MOVIE) "Movie title" else "Show title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (kind == MediaKind.MOVIE) {
+                    OutlinedTextField(
+                        value = year,
+                        onValueChange = { year = it },
+                        label = { Text("Release year (optional)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (kind == MediaKind.TV_EPISODE) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = season,
+                            onValueChange = { season = it },
+                            label = { Text("Season") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = episode,
+                            onValueChange = { episode = it },
+                            label = { Text("Episode") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = additionalEpisodes,
+                        onValueChange = { additionalEpisodes = it },
+                        label = { Text("Additional episodes (optional)") },
+                        supportingText = { Text("Separate combined episode numbers with commas.") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (!valid) {
+                    Text(
+                        "Enter a title and valid season, episode, and year values.",
+                        color = EsperColors.Error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(
+                        ManualMediaIdentification(
+                            kind = kind,
+                            title = title.trim(),
+                            year = parsedYear,
+                            seasonNumber = parsedSeason,
+                            episodeNumber = parsedEpisode,
+                            additionalEpisodeNumbers = parsedExtras.filterNotNull(),
+                        ),
+                    )
+                },
+                enabled = valid,
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -325,7 +620,7 @@ private fun MetadataReviewRow(
 }
 
 @Composable
-private fun FolderRow(folder: SelectedFolder) {
+private fun FolderRow(folder: SelectedFolder, enabled: Boolean, onRemove: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
         colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
@@ -343,6 +638,20 @@ private fun FolderRow(folder: SelectedFolder) {
                         ?: "Not scanned yet",
                     style = MaterialTheme.typography.bodySmall,
                     color = EsperColors.Muted,
+                )
+            }
+            IconButton(
+                onClick = onRemove,
+                enabled = enabled,
+                modifier = Modifier.semantics {
+                    contentDescription = "Remove ${folder.displayName} from Esper"
+                },
+            ) {
+                EsperIcon(
+                    EsperGlyph.TRASH,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = EsperColors.Muted,
                 )
             }
         }

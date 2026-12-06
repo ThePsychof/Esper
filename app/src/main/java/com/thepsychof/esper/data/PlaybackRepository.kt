@@ -15,6 +15,7 @@ data class EpisodePlaybackInfo(
     val episodeTitle: String?,
     val seasonNumber: Int?,
     val episodeNumber: Int,
+    val additionalEpisodeNumbers: List<Int> = emptyList(),
 )
 
 data class PlaybackQueueItem(
@@ -95,8 +96,7 @@ class PlaybackRepository(private val database: EsperDatabase) {
                         subtitle = buildString {
                             append("S")
                             append((seasonNumber ?: 0).toString().padStart(2, '0'))
-                            append("E")
-                            append(episode.episodeNumber.toString().padStart(2, '0'))
+                            append(episodeIdentifier(episode.episodeNumber, episode.episodeNumbers().drop(1)))
                             episode.title?.takeIf(String::isNotBlank)?.let {
                                 append(" · ")
                                 append(it)
@@ -160,6 +160,7 @@ class PlaybackRepository(private val database: EsperDatabase) {
             episodeTitle = episode.title,
             seasonNumber = seasonNumber,
             episodeNumber = episode.episodeNumber,
+            additionalEpisodeNumbers = episode.episodeNumbers().drop(1),
         )
     }
 
@@ -235,7 +236,33 @@ class PlaybackRepository(private val database: EsperDatabase) {
         }
     }
 
-    suspend fun recordPlaybackCompletion(mediaFileId: Long, durationMs: Long, sessionId: String) {
+    suspend fun recordPlaybackEpisode(
+        mediaFileId: Long,
+        episodeNumber: Int,
+        sessionId: String,
+    ) {
+        val eventId = playbackEpisodeEventId(sessionId, episodeNumber)
+        val eventDao = database.watchEventDao()
+        if (eventDao.find(eventId) != null) return
+        val now = System.currentTimeMillis()
+        eventDao.upsert(
+            WatchEvent(
+                eventId = eventId,
+                mediaFileId = mediaFileId,
+                watchedAtUtcMs = now,
+                createdAt = now,
+                source = "playback",
+                episodeNumber = episodeNumber,
+            ),
+        )
+    }
+
+    suspend fun recordPlaybackCompletion(
+        mediaFileId: Long,
+        durationMs: Long,
+        sessionId: String,
+        episodeNumbers: List<Int> = emptyList(),
+    ) {
         val now = System.currentTimeMillis()
         val statusDao = database.playbackStatusDao()
         database.withTransaction {
@@ -250,15 +277,38 @@ class PlaybackRepository(private val database: EsperDatabase) {
                 old?.id ?: 0,
             )
             if (completedStatus != null) statusDao.upsert(completedStatus)
-            database.watchEventDao().upsert(
-                WatchEvent(
-                    eventId = sessionId,
-                    mediaFileId = mediaFileId,
-                    watchedAtUtcMs = now,
-                    createdAt = now,
-                    source = "playback",
-                ),
-            )
+            val eventDao = database.watchEventDao()
+            val combinedEpisodes = episodeNumbers.distinct()
+            if (combinedEpisodes.size > 1) {
+                combinedEpisodes.forEach { episodeNumber ->
+                    val eventId = playbackEpisodeEventId(sessionId, episodeNumber)
+                    if (eventDao.find(eventId) == null) {
+                        eventDao.upsert(
+                            WatchEvent(
+                                eventId = eventId,
+                                mediaFileId = mediaFileId,
+                                watchedAtUtcMs = now,
+                                createdAt = now,
+                                source = "playback",
+                                episodeNumber = episodeNumber,
+                            ),
+                        )
+                    }
+                }
+            } else {
+                eventDao.upsert(
+                    WatchEvent(
+                        eventId = sessionId,
+                        mediaFileId = mediaFileId,
+                        watchedAtUtcMs = now,
+                        createdAt = now,
+                        source = "playback",
+                    ),
+                )
+            }
         }
     }
 }
+
+internal fun playbackEpisodeEventId(sessionId: String, episodeNumber: Int): String =
+    "$sessionId:episode:$episodeNumber"

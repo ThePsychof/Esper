@@ -76,6 +76,9 @@ data class TraktEpisodeCoordinates(
     val episodeNumber: Int,
 )
 
+internal fun WatchEvent.episodeNumberOr(defaultEpisodeNumber: Int): Int =
+    episodeNumber ?: defaultEpisodeNumber
+
 data class TraktHistoryItem(
     val localId: Long,
     val title: String,
@@ -295,15 +298,16 @@ class TraktHistorySync(
                 val show = showsById[episode.tvShowId] ?: return@mapNotNull null
                 val seasonNumber = episode.seasonId?.let { seasonsById[it]?.seasonNumber }
                     ?.takeIf { it >= 0 } ?: return@mapNotNull null
+                val episodeNumber = event.episodeNumberOr(episode.episodeNumber)
                 val ids = show.traktIdentifiers()
-                if (!ids.isNotEmpty || episode.episodeNumber <= 0) return@mapNotNull null
+                if (!ids.isNotEmpty || episodeNumber <= 0) return@mapNotNull null
                 TraktHistoryItem(
                     localId = event.mediaFileId,
                     title = show.title,
                     ids = ids,
                     watchedAt = WatchTimestamp.toTraktUtc(watchedAt),
                     eventId = event.eventId,
-                    episode = TraktEpisodeCoordinates(seasonNumber, episode.episodeNumber),
+                    episode = TraktEpisodeCoordinates(seasonNumber, episodeNumber),
                 )
             } else {
                 val movie = moviesByFile[event.mediaFileId] ?: return@mapNotNull null

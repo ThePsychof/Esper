@@ -12,6 +12,7 @@ data class FilenameParseResult(
     val year: Int? = null,
     val season: Int? = null,
     val episode: Int? = null,
+    val additionalEpisodes: List<Int> = emptyList(),
     val confidence: Float,
 )
 
@@ -21,9 +22,10 @@ data class FilenameParseResult(
  */
 object FilenameParser {
     private val tvMarkers = listOf(
-        Regex("""^(.*?)[ ._-]+[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})(?:\b|[ ._-])"""),
-        Regex("""^(.*?)\b(\d{1,2})[xX](\d{1,3})(?:\b|[ ._-])"""),
+        Regex("""^(.*?)[ ._-]+[Ss](\d{1,2})[ ._-]*[Ee](\d{1,3})((?:[Ee]\d{1,3})*)(?:\b|[ ._-])"""),
+        Regex("""^(.*?)\b(\d{1,2})[xX](\d{1,3})((?:[xX]\d{1,3})*)(?:\b|[ ._-])"""),
     )
+    private val additionalEpisodeMarker = Regex("""[EeXx](\d{1,3})""")
     private val yearMarker = Regex("""(?:^|[ ._(])(18\d{2}|19\d{2}|20\d{2}|21\d{2})(?=$|[ ._)])""")
     private val separators = Regex("""[._]+""")
 
@@ -35,11 +37,15 @@ object FilenameParser {
             val season = match.groupValues[2].toIntOrNull()
             val episode = match.groupValues[3].toIntOrNull()
             if (title.isNotEmpty() && season != null && episode != null) {
+                val additionalEpisodes = additionalEpisodeMarker.findAll(match.groupValues[4])
+                    .mapNotNull { it.groupValues[1].toIntOrNull() }
+                    .distinct()
                 return FilenameParseResult(
                     kind = MediaKind.TV_EPISODE,
                     title = title,
                     season = season,
                     episode = episode,
+                    additionalEpisodes = additionalEpisodes.toList(),
                     confidence = 0.96f,
                 )
             }

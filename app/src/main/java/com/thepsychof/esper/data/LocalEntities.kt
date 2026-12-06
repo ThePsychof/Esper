@@ -28,6 +28,7 @@ data class MediaFile(
     @ColumnInfo(defaultValue = "0") val addedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "NULL") val thumbnailPath: String? = null,
     @ColumnInfo(defaultValue = "NULL") val thumbnailFingerprint: String? = null,
+    @ColumnInfo(defaultValue = "0") val identificationLocked: Boolean = false,
 )
 
 @Entity(indices = [Index(value = ["treeUri"], unique = true)])
@@ -124,6 +125,7 @@ data class Episode(
     val title: String? = null,
     val parseConfidence: Float = 0f,
     @ColumnInfo(defaultValue = "NULL") val stillPath: String? = null,
+    @ColumnInfo(defaultValue = "NULL") val additionalEpisodeNumbers: String? = null,
 )
 
 @Entity(
@@ -162,6 +164,7 @@ data class WatchEvent(
     val watchedAtUtcMs: Long?,
     val createdAt: Long,
     val source: String,
+    @ColumnInfo(defaultValue = "NULL") val episodeNumber: Int? = null,
 )
 
 @Entity(

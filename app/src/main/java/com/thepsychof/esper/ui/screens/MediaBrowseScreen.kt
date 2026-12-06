@@ -47,6 +47,8 @@ import com.thepsychof.esper.data.BrowseEntry
 import com.thepsychof.esper.data.localEpisodesByShow
 import com.thepsychof.esper.data.MediaFile
 import com.thepsychof.esper.data.WatchState
+import com.thepsychof.esper.data.episodeIdentifier
+import com.thepsychof.esper.data.episodeNumbers
 import com.thepsychof.esper.ui.AppRefreshViewModel
 import com.thepsychof.esper.ui.BrowseViewModel
 import com.thepsychof.esper.ui.PlaybackStatusViewModel
@@ -731,8 +733,8 @@ internal fun homeEntrySubtitle(entry: BrowseEntry): String = when {
         append(entry.show?.title ?: "TV show")
         append(" · S")
         append(entry.season?.seasonNumber?.toString()?.padStart(2, '0') ?: "??")
-        append(" E")
-        append(entry.episode.episodeNumber.toString().padStart(2, '0'))
+        append(" ")
+        append(episodeIdentifier(entry.episode.episodeNumber, entry.episode.episodeNumbers().drop(1)))
     }
     entry.movie != null -> entry.movie.year?.toString() ?: entry.statusLabel()
     else -> entry.statusLabel()

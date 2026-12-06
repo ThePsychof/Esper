@@ -63,6 +63,25 @@ class MetadataIdentificationTest {
         assertFalse(result.ambiguous)
     }
 
+    @Test
+    fun manuallyCorrectedFilesAreExcludedFromAutomaticMetadataIdentification() {
+        val files = listOf(mediaFile(1, locked = false), mediaFile(2, locked = true))
+
+        assertEquals(setOf(1L), automaticIdentificationFileIds(files))
+    }
+
+    private fun mediaFile(id: Long, locked: Boolean) = MediaFile(
+        id = id,
+        folderId = 1,
+        contentUri = "content://media/$id",
+        displayName = "Example.$id.mkv",
+        mimeType = "video/x-matroska",
+        sizeBytes = 1,
+        lastModified = 1,
+        lastSeenScanId = "scan",
+        identificationLocked = locked,
+    )
+
     private fun candidate(id: Int, title: String, year: Int?) = TmdbCandidate(
         id = id,
         title = title,

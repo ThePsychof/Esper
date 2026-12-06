@@ -24,6 +24,7 @@ import com.thepsychof.esper.data.PlaybackRepository
 import com.thepsychof.esper.data.PlaybackStatus
 import com.thepsychof.esper.data.MediaFile
 import com.thepsychof.esper.data.EpisodePlaybackInfo
+import com.thepsychof.esper.data.CombinedEpisodeRules
 import com.thepsychof.esper.data.WatchState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -86,6 +87,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var currentUri: String? = null
     private var completionRecordedForCurrentMedia = false
     private var playbackSessionId: String = java.util.UUID.randomUUID().toString()
+    private val recordedEpisodeNumbers = mutableSetOf<Int>()
     private data class ExternalSubtitle(
         val sourceUri: Uri,
         val mimeType: String,
@@ -109,12 +111,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (playbackState == Player.STATE_ENDED && !completionRecordedForCurrentMedia) {
                 completionRecordedForCurrentMedia = true
                 val sessionId = playbackSessionId
+                val episodeNumbers = _state.value.episodeInfo?.let {
+                    listOf(it.episodeNumber) + it.additionalEpisodeNumbers
+                }.orEmpty()
                 viewModelScope.launch {
 
                     mediaFileId?.let {
                         val duration = player.duration.takeIf { value -> value != C.TIME_UNSET }
                             ?.coerceAtLeast(0) ?: 0
-                        repository.recordPlaybackCompletion(it, duration, sessionId)
+                        repository.recordPlaybackCompletion(it, duration, sessionId, episodeNumbers)
                         _state.value = _state.value.copy(status = repository.status(it))
                     }
                 }
@@ -183,6 +188,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         mediaFileId = fileId
         completionRecordedForCurrentMedia = false
         playbackSessionId = java.util.UUID.randomUUID().toString()
+        recordedEpisodeNumbers.clear()
         _state.value = PlayerUiState(
             error = null,
             subtitleDelayMs = playerSettingsRepository.readSubtitleDelayForTitle(fileId, uri),
@@ -220,6 +226,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (player.playbackState == Player.STATE_ENDED) {
             completionRecordedForCurrentMedia = false
             playbackSessionId = java.util.UUID.randomUUID().toString()
+            recordedEpisodeNumbers.clear()
             player.seekTo(0)
         }
         if (player.isPlaying) player.pause() else player.play()
@@ -486,8 +493,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun refresh() {
         val duration = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0) ?: 0
+        val position = player.currentPosition.coerceAtLeast(0)
         _state.value = _state.value.copy(
-            positionMs = player.currentPosition.coerceAtLeast(0),
+            positionMs = position,
             durationMs = duration,
             isPlaying = player.isPlaying,
             isReady = player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED,
@@ -497,6 +505,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             videoPixelRatio = player.videoSize.pixelWidthHeightRatio,
             isEnded = player.playbackState == Player.STATE_ENDED,
         )
+        val info = _state.value.episodeInfo ?: return
+        val episodeNumbers = listOf(info.episodeNumber) + info.additionalEpisodeNumbers
+        if (episodeNumbers.size > 1 && duration > 0) {
+            CombinedEpisodeRules.episodeNumbersReached(position, duration, episodeNumbers)
+                .filter(recordedEpisodeNumbers::add)
+                .forEach { episodeNumber ->
+                    val id = mediaFileId ?: return@forEach
+                    val sessionId = playbackSessionId
+                    viewModelScope.launch {
+                        repository.recordPlaybackEpisode(id, episodeNumber, sessionId)
+                    }
+                }
+        }
     }
 
     private fun refreshTrackState() {

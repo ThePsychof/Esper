@@ -96,6 +96,7 @@ class SafFolderScanner(
                 lastSeenScanId = scanId,
                 isAvailable = true,
                 addedAt = old?.addedAt ?: scannedAt,
+                identificationLocked = old?.identificationLocked ?: false,
             )
         }
 
