@@ -165,6 +165,7 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import androidx.compose.foundation.gestures.calculateZoom
 
 private val playbackSpeeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
@@ -392,7 +393,7 @@ private class PlaybackSystemControlSession(
                 it.attributes = attributes
             }
         } finally {
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, originalMusicVolume, 0)
+            // keep the volume the user chose
         }
     }
 
@@ -619,13 +620,20 @@ fun PlayerScreen(
 
     val controlsDisplayed = !locked && controlsVisible
 
+    var seekTotal by remember { mutableLongStateOf(0L) }
+
     fun seekBy(deltaMs: Long) {
+        val sign = if (deltaMs < 0) "−" else "+"
+        val previous = gestureFeedback
+        val stacking = previous?.gesture == PlayerGesture.SEEK &&
+            previous.label.startsWith(sign) && '·' !in previous.label
+        seekTotal = (if (stacking) seekTotal else 0L) + abs(deltaMs)
         val duration = latestState.durationMs
         val target = (latestState.positionMs + deltaMs).coerceAtLeast(0)
             .let { if (duration > 0) it.coerceAtMost(duration) else it }
         viewModel.seekTo(target)
         gestureFeedback = GestureFeedback(
-            label = "${if (deltaMs < 0) "−" else "+"} ${formatTime(abs(deltaMs))}",
+            label = "$sign ${formatTime(seekTotal)}",
             progress = if (latestState.durationMs > 0) {
                 target.toFloat() / latestState.durationMs
             } else {
@@ -660,7 +668,7 @@ fun PlayerScreen(
         onFullscreenChanged(fullscreen)
     }
     LaunchedEffect(state.isPlaying, locked) {
-        if (!state.isPlaying && !locked) controlsVisible = true
+        if (!viewModel.player.playWhenReady && !locked && !gestureInProgress) controlsVisible = true
     }
     LaunchedEffect(
         state.isPlaying,
@@ -941,6 +949,8 @@ fun PlayerScreen(
                 .pointerInput(
                     viewModel,
                     locked,
+                    activeUri,
+                    playerSettings,
                     playerSettings.brightnessGesturesEnabled,
                     playerSettings.volumeGesturesEnabled,
                     playerSettings.doubleTapSeekSeconds,
@@ -960,17 +970,27 @@ fun PlayerScreen(
                         dragDistanceY = 0f
                         var dragging = false
                         var anyPressed: Boolean
+                        var pinched = false
+                        var resumeAfterSeek = false
+                        val edge = 48.dp.toPx()
                         gestureMode = null
 
                         do {
                             val event = awaitPointerEvent()
                             val pressed = event.changes.filter { it.pressed }
                             anyPressed = pressed.isNotEmpty()
-                            if (pressed.size == 1) {
+                            if (pressed.size > 1 && !dragging) {
+                                pinched = true
+                                suppressTapForGesture = true
+                                videoZoom = (videoZoom * event.calculateZoom()).coerceIn(0.5f, 3f)
+                                gestureFeedback = GestureFeedback("Zoom ${(videoZoom * 100).roundToInt()}%")
+                                event.changes.forEach { it.consume() }
+                            } else if (pressed.size == 1 && !pinched) {
                                 val change = pressed.first()
                                 val childOwnsGesture = down.isConsumed && change.isConsumed
                                 val total = change.position - start
                                 if (!childOwnsGesture && !dragging &&
+                                    start.y > edge && start.y < size.height - edge &&
                                     total.getDistance() > viewConfiguration.touchSlop
                                 ) {
                                     val horizontal = abs(total.x)
@@ -1016,17 +1036,16 @@ fun PlayerScreen(
                                     val amount = change.positionChange()
                                     when (gestureMode) {
                                         PlayerGesture.SEEK -> {
-                                            val swipeRatio = (
-                                                abs(total.x) / context.resources.displayMetrics.xdpi.coerceAtLeast(1f) *
-                                                    2.54f / 8f
-                                                ).coerceIn(0f, 1f)
-                                            val seekDistance = (
-                                                3_000f + 597_000f * swipeRatio * swipeRatio *
-                                                    swipeRatio * swipeRatio
-                                                ).roundToInt().toLong()
+                                            if (viewModel.player.playWhenReady) {
+                                                resumeAfterSeek = true
+                                                viewModel.player.pause()
+                                            }
+                                            // full-width swipe = 90 seconds
+                                            val seekDistance = (abs(total.x) / size.width * 90_000f).toLong()
                                             seekTarget = (dragStartPosition +
                                                 if (total.x < 0) -seekDistance else seekDistance)
                                                 .coerceIn(0, latestState.durationMs)
+                                            viewModel.previewSeek(seekTarget)
                                             val difference = seekTarget - dragStartPosition
                                             gestureFeedback = GestureFeedback(
                                                 "${if (difference < 0) "−" else "+"} " +
@@ -1084,6 +1103,8 @@ fun PlayerScreen(
                         if (dragging && gestureMode == PlayerGesture.SEEK) {
                             viewModel.seekTo(seekTarget)
                         }
+                        if (resumeAfterSeek) viewModel.player.play()
+                        if (pinched) persistVideoAdjustment()
                         if (dragging) {
                             gestureInProgress = false
                             gestureMode = null
@@ -1097,13 +1118,31 @@ fun PlayerScreen(
                     showTracksMenu,
                     playerSettings.doubleTapSeekSeconds,
                 ) {
+                    var speedBeforeBoost: Float? = null
                     detectTapGestures(
+                        onLongPress = {
+                            if (!locked && latestState.isPlaying) {
+                                speedBeforeBoost = latestState.playbackSpeed
+                                viewModel.setPlaybackSpeed(2f)
+                                controlsVisible = false
+                                gestureInProgress = true
+                                gestureFeedback = GestureFeedback("2× speed")
+                            }
+                        },
+                        onPress = {
+                            tryAwaitRelease()
+                            speedBeforeBoost?.let {
+                                viewModel.setPlaybackSpeed(it)
+                                speedBeforeBoost = null
+                                gestureInProgress = false
+                                gestureFeedback = null
+                            }
+                        },
                         onDoubleTap = { offset ->
                             if (locked) {
                                 showLockIndicator(PlaybackLockIndicator.UNLOCK)
                                 return@detectTapGestures
                             }
-                            markInteraction()
                             when {
                                 offset.x < size.width / 4f ->
                                     seekBy(-playerSettings.doubleTapSeekSeconds * 1_000L)
@@ -1237,7 +1276,13 @@ fun PlayerScreen(
                     showTracksMenu = false
                     showTrackDialog = it
                 },
-                onOpenFit = { showFitDialog = true },
+                onOpenFit = {
+                    val next = ScreenFitMode.entries[(screenFitMode.ordinal + 1) % ScreenFitMode.entries.size]
+                    screenFitMode = next
+                    viewModel.updatePlayerSettings { it.copy(defaultFitMode = next.key) }
+                    gestureFeedback = GestureFeedback(next.label)
+                    markInteraction()
+                },
                 onOpenSubtitleStyle = { showSubtitleStyleDialog = true },
                 onOpenInfo = { showInfoDialog = true },
                 onOpenSettings = { showPlayerSettingsDialog = true },
@@ -1268,7 +1313,7 @@ fun PlayerScreen(
             }
         }
 
-        if (!state.isReady || state.error != null) {
+        if ((!state.isReady && state.durationMs <= 0) || state.error != null) {
             Surface(
                 modifier = Modifier.align(Alignment.Center).offset(y = (-112).dp).padding(20.dp),
                 color = EsperColors.Background.copy(alpha = 0.82f),
@@ -1854,7 +1899,7 @@ private fun PlayerSubtitleOverlay(
         ?.coerceIn(0.05f, 0.45f)
         ?: 0.14f
     val controlsHeight = if (controlsDisplayed) {
-        if (compact) 190.dp else 220.dp
+        if (compact) 110.dp else 130.dp
     } else {
         0.dp
     }
@@ -1920,7 +1965,13 @@ private fun PlayerSubtitleOverlay(
 @Composable
 private fun PlayerGestureOverlay(feedback: GestureFeedback, modifier: Modifier = Modifier) {
     Box(modifier, contentAlignment = Alignment.Center) {
-        when (feedback.gesture) {
+        if (feedback.gesture == PlayerGesture.SEEK && '·' in feedback.label) {
+            val shadow = TextStyle(shadow = Shadow(Color.Black, Offset(1f, 2f), 6f))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(feedback.label.substringAfter(" · "), color = Color.White, fontSize = 40.sp, style = shadow)
+                Text("[${feedback.label.substringBefore(" · ")}]", color = Color.White, fontSize = 20.sp, style = shadow)
+            }
+        } else when (feedback.gesture) {
             PlayerGesture.SEEK -> {
                 val reverse = feedback.label.startsWith("−")
                 Surface(
@@ -2135,7 +2186,7 @@ private fun PlayerControlsOverlay(
             ),
         )
         Box(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (compact) 190.dp else 220.dp)
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (compact) 110.dp else 130.dp)
                 .background(
                     Brush.verticalGradient(
                         listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f), Color.Black.copy(alpha = 0.9f)),
@@ -2144,71 +2195,41 @@ private fun PlayerControlsOverlay(
         )
 
         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().height(68.dp)) {
-                    Row(
-                        Modifier.align(Alignment.TopStart).padding(start = 4.dp, top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        VlcGlyphButton(EsperGlyph.BACK, "Back", onBack)
-                        VlcGlyphButton(EsperGlyph.SCREENSHOT, "Save video screenshot", onScreenshot)
-                    }
-                    Column(
-                        Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(
-                            start = 112.dp,
-                            end = 112.dp,
-                            top = 6.dp,
-                        ),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            title,
-                            color = EsperColors.Text,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Light,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        episodeLine?.let {
-                            Text(
-                                it,
-                                color = EsperColors.Text.copy(alpha = 0.82f),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Row(
-                        Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (playbackQueue.size > 1 || isTvEpisode) {
-                            VlcGlyphButton(EsperGlyph.QUEUE, "Open playback queue", onOpenQueue)
-                        }
-                        Text(
-                            clockText,
-                            modifier = Modifier.padding(start = 4.dp),
-                            color = EsperColors.Text,
-                            fontSize = 14.sp,
-                        )
+            Row(
+                Modifier.fillMaxWidth().padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                VlcGlyphButton(EsperGlyph.BACK, "Back", onBack)
+                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                    Text(title, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    episodeLine?.let {
+                        Text(it, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth().height(44.dp).horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    VlcQuickAction("Speed", "${speed}×", null, onSpeed)
-                    VlcQuickAction("Screen fit", fitMode.label, null, onOpenFit)
-                    VlcQuickAction("Adjust video", "Position", null, onOpenVideoAdjustment)
-                    VlcQuickAction("Audio", "Tracks", EsperGlyph.VOLUME, onAudio)
-                    VlcQuickAction("Subtitles", "CC", null, onSubtitles)
-                    VlcQuickAction("Lock", "Controls", EsperGlyph.LOCK, onToggleLock)
-                    if (playbackQueue.size > 1 || isTvEpisode) {
-                        VlcQuickAction("Playlist", "Queue", EsperGlyph.QUEUE, onOpenQueue)
-                    }
+                VlcGlyphButton(EsperGlyph.VOLUME, "Audio tracks", onAudio)
+                TextButton(onClick = onSubtitles) { Text("CC", color = Color.White) }
+                if (playbackQueue.size > 1 || isTvEpisode) {
+                    VlcGlyphButton(EsperGlyph.QUEUE, "Playback queue", onOpenQueue)
                 }
+                VlcAssetButton(R.drawable.vlc_player_more, "More options", onMoreClick, iconSize = 24.dp)
+            }
+            Row(
+                Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                MxRoundButton("Playback speed", onSpeed) {
+                    Text("${speed}×", color = Color.White, fontSize = 11.sp)
+                }
+                MxRoundButton("Rotate", onToggleFullscreen) {
+                    Image(
+                        painterResource(R.drawable.vlc_player_rotate), null, Modifier.size(22.dp),
+                        colorFilter = ColorFilter.tint(Color.White),
+                    )
+                }
+                MxRoundButton("Screenshot", onScreenshot) {
+                    EsperIcon(EsperGlyph.SCREENSHOT, null, Modifier.size(20.dp), Color.White)
+                }
+            }
         }
 
         if (ended && nextEpisode != null && !autoAdvanceCancelled) {
@@ -2250,117 +2271,60 @@ private fun PlayerControlsOverlay(
         }
 
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(
-                start = 16.dp,
-                end = 16.dp,
-                bottom = if (compact) 6.dp else 12.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, bottom = if (compact) 4.dp else 12.dp),
         ) {
             if (!ended && nextEpisode != null && remaining in 1..15_000) {
-                TextButton(
-                    onClick = { onNext(nextEpisode) },
-                    modifier = Modifier.align(Alignment.End),
-                ) {
+                TextButton(onClick = { onNext(nextEpisode) }, modifier = Modifier.align(Alignment.End)) {
                     Text("Next episode · ${nextEpisodeLabel ?: nextEpisode.displayName.substringBeforeLast('.')}")
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    formatTime(sliderPosition),
-                    modifier = Modifier.clickable(onClick = onToggleRemainingTime),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = EsperColors.Text,
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(formatTime(sliderPosition), color = Color.White, fontSize = 12.sp)
+                VlcTimeline(
+                    position = sliderPosition,
+                    duration = duration,
+                    episodeCount = episodeCount,
+                    onSeekTo = onSeekTo,
+                    onSeekFinished = onSeekFinished,
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                 )
                 Text(
                     if (showRemainingTime) "−${formatTime(remaining)}" else formatTime(duration),
                     modifier = Modifier.clickable(onClick = onToggleRemainingTime),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = EsperColors.Text,
+                    color = Color.White,
+                    fontSize = 12.sp,
                 )
             }
-            VlcTimeline(
-                position = sliderPosition,
-                duration = duration,
-                episodeCount = episodeCount,
-                onSeekTo = onSeekTo,
-                onSeekFinished = onSeekFinished,
-                modifier = Modifier.semantics {
-                    contentDescription =
-                        "Playback position, ${formatTime(statePosition)} of ${formatTime(duration)}"
-                },
-            )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    VlcAssetButton(
-                        icon = R.drawable.vlc_player_tracks,
-                        label = "Audio and subtitle tracks",
-                        onClick = onTracksMenuClick,
-                    )
-                    VlcAssetButton(
-                        icon = R.drawable.vlc_player_rotate,
-                        label = if (fullscreen) "Exit fullscreen" else "Rotate player to landscape",
-                        onClick = onToggleFullscreen,
-                    )
+            Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.align(Alignment.CenterStart)) {
+                    VlcGlyphButton(EsperGlyph.LOCK, "Lock controls", onToggleLock)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (previousMediaFile != null) {
-                        VlcAssetButton(
-                            icon = R.drawable.vlc_player_previous,
-                            label = "Previous item",
-                            onClick = { onPrevious(previousMediaFile) },
-                        )
-                    }
+                Row(
+                    Modifier.align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     VlcAssetButton(
-                        icon = R.drawable.vlc_player_rewind,
-                        label = "Rewind $seekSeconds seconds",
-                        onClick = onRewind,
-                        overlayText = seekSeconds.toString(),
+                        icon = if (previousMediaFile != null) R.drawable.vlc_player_previous else R.drawable.vlc_player_rewind,
+                        label = if (previousMediaFile != null) "Previous" else "Rewind",
+                        onClick = { if (previousMediaFile != null) onPrevious(previousMediaFile) else onRewind() },
                     )
                     VlcAssetButton(
-                        icon = if (playing && !ended) {
-                            R.drawable.vlc_player_pause
-                        } else {
-                            R.drawable.vlc_player_play
-                        },
+                        icon = if (playing && !ended) R.drawable.vlc_player_pause else R.drawable.vlc_player_play,
                         label = if (playing && !ended) "Pause" else "Play",
                         onClick = onPlayPause,
                         buttonSize = 56.dp,
-                        iconSize = 48.dp,
+                        iconSize = 44.dp,
                     )
                     VlcAssetButton(
-                        icon = R.drawable.vlc_player_forward,
-                        label = "Forward $seekSeconds seconds",
-                        onClick = onForward,
-                        overlayText = seekSeconds.toString(),
+                        icon = if (nextMediaFile != null) R.drawable.vlc_player_next else R.drawable.vlc_player_forward,
+                        label = if (nextMediaFile != null) "Next" else "Forward",
+                        onClick = { if (nextMediaFile != null) onNext(nextMediaFile) else onForward() },
                     )
-                    if (nextMediaFile != null) {
-                        VlcAssetButton(
-                            icon = R.drawable.vlc_player_next,
-                            label = "Next item",
-                            onClick = { onNext(nextMediaFile) },
-                        )
-                    }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    VlcAssetButton(
-                        icon = R.drawable.vlc_player_ratio,
-                        label = "Screen fit · ${fitMode.label}",
-                        onClick = onOpenFit,
-                    )
-                    VlcAssetButton(
-                        icon = R.drawable.vlc_player_more,
-                        label = "More playback options",
-                        onClick = onMoreClick,
-                    )
+                Box(Modifier.align(Alignment.CenterEnd)) {
+                    VlcAssetButton(R.drawable.vlc_player_ratio, "Screen fit", onOpenFit)
                 }
             }
         }
@@ -2397,8 +2361,8 @@ private fun PlayerControlsOverlay(
 
         if (moreExpanded) {
             Surface(
-                modifier = Modifier.align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = if (compact) 62.dp else 74.dp)
+                modifier = Modifier.align(Alignment.TopEnd)
+                    .padding(end = 16.dp, top = 56.dp)
                     .widthIn(max = 300.dp)
                     .heightIn(max = if (compact) 250.dp else 380.dp),
                 color = EsperColors.Surface,
@@ -2467,6 +2431,15 @@ private fun PlayerControlsOverlay(
             }
         }
     }
+}
+
+@Composable
+private fun MxRoundButton(label: String, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
+            .clickable(onClick = onClick).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }
 
 @Composable

@@ -244,13 +244,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         player.playWhenReady = shouldResume || position == 0L
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
     fun seekTo(positionMs: Long) {
         val duration = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0)
         val target = positionMs.coerceAtLeast(0).let { requested ->
             duration?.let(requested::coerceAtMost) ?: requested
         }
+        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
         player.seekTo(target)
         refresh()
+    }
+
+    private var lastPreviewAt = 0L
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun previewSeek(positionMs: Long) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastPreviewAt < 100) return
+        lastPreviewAt = now
+        player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+        player.seekTo(positionMs.coerceAtMost((player.duration - 1_000).coerceAtLeast(0)))
     }
 
     fun setPlaybackSpeed(speed: Float) = player.setPlaybackSpeed(speed.coerceIn(0.25f, 2f))
