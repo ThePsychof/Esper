@@ -56,8 +56,8 @@ import com.thepsychof.esper.data.MediaKind
 import com.thepsychof.esper.data.MetadataReviewItem
 import com.thepsychof.esper.data.SelectedFolder
 import com.thepsychof.esper.data.TmdbCandidate
-import com.thepsychof.esper.data.episodeIdentifier
 import com.thepsychof.esper.data.episodeNumbers
+import com.thepsychof.esper.data.seasonEpisodeIdentifier
 import com.thepsychof.esper.ui.AppRefreshViewModel
 import com.thepsychof.esper.ui.LibraryViewModel
 import com.thepsychof.esper.ui.MetadataIdentificationUiState
@@ -353,9 +353,14 @@ private fun BrowseEntry.identificationLabel(): String = when {
     }
     episode != null -> buildString {
         append(show?.title ?: "TV show")
-        append(" · S")
-        append((season?.seasonNumber ?: 0).toString().padStart(2, '0'))
-        append(episodeIdentifier(episode.episodeNumber, episode.episodeNumbers().drop(1)))
+        append(" · ")
+        append(
+            seasonEpisodeIdentifier(
+                season?.seasonNumber,
+                episode.episodeNumber,
+                episode.episodeNumbers().drop(1),
+            ),
+        )
     }
     else -> "Needs match"
 }

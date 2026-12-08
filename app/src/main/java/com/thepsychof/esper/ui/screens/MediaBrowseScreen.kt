@@ -44,11 +44,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.thepsychof.esper.data.BrowseEntry
+import com.thepsychof.esper.data.ContinueWatchingItem
 import com.thepsychof.esper.data.localEpisodesByShow
 import com.thepsychof.esper.data.MediaFile
 import com.thepsychof.esper.data.WatchState
 import com.thepsychof.esper.data.episodeIdentifier
 import com.thepsychof.esper.data.episodeNumbers
+import com.thepsychof.esper.data.seasonEpisodeIdentifier
 import com.thepsychof.esper.ui.AppRefreshViewModel
 import com.thepsychof.esper.ui.BrowseViewModel
 import com.thepsychof.esper.ui.PlaybackStatusViewModel
@@ -144,10 +146,12 @@ private fun HomeCinemaScreen(
     onOpenVideo: (() -> Unit)?,
     onOpenDetails: (Long) -> Unit,
 ) {
-    val featured = entries.firstOrNull { it.movie?.backdropPath != null || it.show?.backdropPath != null }
-        ?: entries.firstOrNull()
     val continueViewModel: PlaybackStatusViewModel = viewModel()
     val continueItems by continueViewModel.continueWatching.collectAsStateWithLifecycle()
+    val continueStoryEntry = homeContinueStoryEntry(entries, continueItems)
+    val featured = continueStoryEntry
+        ?: entries.firstOrNull { it.movie?.backdropPath != null || it.show?.backdropPath != null }
+        ?: entries.firstOrNull()
     val recent = entries.sortedByDescending { it.file.addedAt }.take(12)
     val watched = entries.filter { it.status?.isWatched == true }.sortedByDescending { it.status?.updatedAt }.take(12)
     val movies = entries.filter { it.movie != null }
@@ -209,7 +213,7 @@ private fun HomeCinemaScreen(
                     HeroBanner(
                         artwork = artwork,
                         eyebrow = when {
-                            (featured.status?.positionMs ?: 0) > 0 -> "Continue your story"
+                            continueStoryEntry != null -> "Continue your story"
                             featured.movie?.year != null -> "Movie · ${featured.movie.year}"
                             featured.show?.firstAirDate != null -> "Series · ${featured.show.firstAirDate.take(4)}"
                             else -> "From your library"
@@ -729,12 +733,15 @@ internal fun homeEntryTitle(entry: BrowseEntry): String = when {
 }
 
 internal fun homeEntrySubtitle(entry: BrowseEntry): String = when {
-    entry.episode != null -> buildString {
-        append(entry.show?.title ?: "TV show")
-        append(" · S")
-        append(entry.season?.seasonNumber?.toString()?.padStart(2, '0') ?: "??")
-        append(" ")
-        append(episodeIdentifier(entry.episode.episodeNumber, entry.episode.episodeNumbers().drop(1)))
+    entry.episode != null -> {
+        val extras = entry.episode.episodeNumbers().drop(1)
+        val coordinate = if (extras.isNotEmpty()) {
+            seasonEpisodeIdentifier(entry.season?.seasonNumber, entry.episode.episodeNumber, extras)
+        } else {
+            "S${entry.season?.seasonNumber?.toString()?.padStart(2, '0') ?: "??"} " +
+                episodeIdentifier(entry.episode.episodeNumber)
+        }
+        "${entry.show?.title ?: "TV show"} · $coordinate"
     }
     entry.movie != null -> entry.movie.year?.toString() ?: entry.statusLabel()
     else -> entry.statusLabel()
@@ -757,6 +764,37 @@ internal fun homeShowEpisodeSubtitle(showEpisodes: List<BrowseEntry>): String =
         val watched = showEpisodes.count { it.status?.isWatched == true }
         "$watched / ${showEpisodes.size} episodes watched"
     }
+
+internal fun homeContinueStoryEntry(
+    entries: List<BrowseEntry>,
+    continueItems: List<ContinueWatchingItem>,
+): BrowseEntry? {
+    val entriesByFileId = entries.associateBy { it.file.id }
+    val activeItems = continueItems.mapNotNull { item ->
+        entriesByFileId[item.mediaFile.id]?.let { it to item.status.updatedAt }
+    }
+    val completedNextItems = localEpisodesByShow(entries).values.mapNotNull { episodes ->
+        val latestCompleted = episodes
+            .filter { it.status?.isWatched == true }
+            .maxByOrNull { it.status?.updatedAt ?: 0L }
+            ?: return@mapNotNull null
+        val latestEpisode = latestCompleted.episode ?: return@mapNotNull null
+        val latestSeason = latestCompleted.season?.seasonNumber.orZero()
+        val next = episodes
+            .sortedWith(compareBy({ it.season?.seasonNumber.orZero() }, { it.episode?.episodeNumber ?: 0 }))
+            .firstOrNull { entry ->
+                val episode = entry.episode ?: return@firstOrNull false
+                val season = entry.season?.seasonNumber.orZero()
+                (season > latestSeason ||
+                    season == latestSeason && episode.episodeNumber > latestEpisode.episodeNumber) &&
+                    entry.status?.isWatched != true
+            }
+        next?.let { it to (latestCompleted.status?.updatedAt ?: 0L) }
+    }
+    return (activeItems + completedNextItems).maxByOrNull { it.second }?.first
+}
+
+private fun Int?.orZero(): Int = this ?: 0
 
 internal fun openHomeBrowseEntry(
     entry: BrowseEntry,

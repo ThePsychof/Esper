@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.content.pm.ActivityInfo
 import android.database.ContentObserver
@@ -141,6 +142,7 @@ import com.thepsychof.esper.data.PlayerSettings
 import com.thepsychof.esper.data.PlaybackStatus
 import com.thepsychof.esper.data.WatchState
 import com.thepsychof.esper.data.episodeIdentifier
+import com.thepsychof.esper.data.seasonEpisodeIdentifier
 import com.thepsychof.esper.ui.components.ArtworkImage
 import com.thepsychof.esper.ui.components.ArtworkRequest
 import com.thepsychof.esper.ui.components.ArtworkRequests
@@ -439,7 +441,6 @@ fun PlayerScreen(
     mediaFileId: Long?,
     onFullscreenChanged: (Boolean) -> Unit,
     onBack: () -> Unit,
-    onPlayNext: (MediaFile) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: PlayerViewModel = viewModel(),
 ) {
@@ -450,6 +451,16 @@ fun PlayerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
     val activity = context as? Activity
+    var activeUri by rememberSaveable { mutableStateOf(uri) }
+    var activeTitle by rememberSaveable { mutableStateOf(title) }
+    var activeMediaFileId by rememberSaveable { mutableStateOf(mediaFileId) }
+    val initialOrientation = rememberSaveable {
+        if (activity?.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
@@ -464,16 +475,16 @@ fun PlayerScreen(
     var screenshotFailed by remember { mutableStateOf(false) }
     var locked by rememberSaveable { mutableStateOf(false) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
-    var screenFitMode by rememberSaveable(uri, playerSettings.defaultFitMode) {
+    var screenFitMode by rememberSaveable(activeUri, playerSettings.defaultFitMode) {
         mutableStateOf(ScreenFitMode.fromKey(playerSettings.defaultFitMode))
     }
-    var videoZoom by rememberSaveable(uri, playerSettings.videoZoom) {
+    var videoZoom by rememberSaveable(activeUri, playerSettings.videoZoom) {
         mutableFloatStateOf(playerSettings.videoZoom)
     }
-    var videoHorizontalPosition by rememberSaveable(uri, playerSettings.videoHorizontalPosition) {
+    var videoHorizontalPosition by rememberSaveable(activeUri, playerSettings.videoHorizontalPosition) {
         mutableFloatStateOf(playerSettings.videoHorizontalPosition)
     }
-    var videoVerticalPosition by rememberSaveable(uri, playerSettings.videoVerticalPosition) {
+    var videoVerticalPosition by rememberSaveable(activeUri, playerSettings.videoVerticalPosition) {
         mutableFloatStateOf(playerSettings.videoVerticalPosition)
     }
     var showMoreOptions by remember { mutableStateOf(false) }
@@ -492,6 +503,7 @@ fun PlayerScreen(
     var temporaryLockIndicator by remember { mutableStateOf<PlaybackLockIndicator?>(null) }
     var displayedLockIndicator by remember { mutableStateOf<PlaybackLockIndicator?>(null) }
     var gestureInProgress by remember { mutableStateOf(false) }
+    var suppressTapForGesture by remember { mutableStateOf(false) }
     var gestureMode by remember { mutableStateOf<PlayerGesture?>(null) }
     var gestureFeedback by remember { mutableStateOf<GestureFeedback?>(null) }
     var dragStartPosition by remember { mutableLongStateOf(0L) }
@@ -543,7 +555,11 @@ fun PlayerScreen(
     }
 
     fun playMedia(mediaFile: MediaFile) {
-        viewModel.persistPosition { onPlayNext(mediaFile) }
+        viewModel.persistPosition {
+            activeUri = mediaFile.contentUri
+            activeTitle = mediaFile.displayName
+            activeMediaFileId = mediaFile.id
+        }
     }
 
     fun captureScreenshot() {
@@ -635,10 +651,10 @@ fun PlayerScreen(
         markInteraction()
     }
 
-    LaunchedEffect(uri, mediaFileId) {
+    LaunchedEffect(activeUri, activeMediaFileId) {
         autoAdvanceCancelled = false
         locked = false
-        viewModel.open(uri, mediaFileId)
+        viewModel.open(activeUri, activeMediaFileId)
     }
     LaunchedEffect(fullscreen) {
         onFullscreenChanged(fullscreen)
@@ -693,13 +709,6 @@ fun PlayerScreen(
             temporaryLockIndicator = null
         }
     }
-    LaunchedEffect(state.durationMs, state.positionMs, state.nextEpisode) {
-        val next = state.nextEpisode ?: return@LaunchedEffect
-        val remaining = state.durationMs - state.positionMs
-        if (!state.isEnded && remaining in 1..15_000) {
-            controlsVisible = true
-        }
-    }
     LaunchedEffect(
         state.isEnded,
         state.nextEpisode,
@@ -750,15 +759,15 @@ fun PlayerScreen(
         val playerActivity = activity ?: return@LaunchedEffect
         playerActivity.requestedOrientation = if (fullscreen) {
             if (playerSettings.orientationMode == "portrait") {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             } else {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             }
         } else {
             when (playerSettings.orientationMode) {
-                "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                "landscape" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                else -> initialOrientation
             }
         }
         playerActivity.window?.let { setPlayerSystemBars(it, hidden = fullscreen) }
@@ -894,7 +903,7 @@ fun PlayerScreen(
             surfaceHeightPx = surfaceHeightPx,
             transform = videoTransform,
         )
-        if (uri.isBlank()) {
+        if (activeUri.isBlank()) {
             Text("No video was selected.", color = EsperColors.Text)
             return@BoxWithConstraints
         }
@@ -939,6 +948,7 @@ fun PlayerScreen(
                     awaitEachGesture {
                         // Track control-area downs too, but let controls that consume movement own their drag.
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        suppressTapForGesture = false
                         if (locked) return@awaitEachGesture
                         val start = down.position
                         dragStartPosition = latestState.positionMs
@@ -974,6 +984,7 @@ fun PlayerScreen(
                                             playerSettings.volumeGesturesEnabled)
                                     if (horizontalSwipe || verticalGesture) {
                                         dragging = true
+                                        suppressTapForGesture = true
                                         gestureMode = when {
                                             !locked && horizontalSwipe &&
                                                 latestState.durationMs > 0 &&
@@ -1108,6 +1119,9 @@ fun PlayerScreen(
                         },
                         onTap = {
                             when {
+                                suppressTapForGesture -> {
+                                    suppressTapForGesture = false
+                                }
                                 locked -> showLockIndicator(PlaybackLockIndicator.UNLOCK)
                                 showMoreOptions || showTracksMenu -> {
                                     showMoreOptions = false
@@ -1131,13 +1145,13 @@ fun PlayerScreen(
         ) {
             if (!locked) {
                 PlayerControlsOverlay(
-                hasLibraryItem = mediaFileId != null,
-                title = state.episodeInfo?.showTitle ?: state.mediaTitle ?: title,
+                hasLibraryItem = activeMediaFileId != null,
+                title = state.episodeInfo?.showTitle ?: state.mediaTitle ?: activeTitle,
                 episodeLine = state.episodeInfo?.let(::episodeLine),
                 isTvEpisode = state.episodeInfo != null,
                 statePosition = state.positionMs,
                 duration = state.durationMs,
-                currentMediaFileId = state.mediaFile?.id ?: mediaFileId,
+                currentMediaFileId = state.mediaFile?.id ?: activeMediaFileId,
                 playing = state.isPlaying,
                 ended = state.isEnded,
                 previousEpisode = state.previousEpisode,
@@ -1771,10 +1785,10 @@ fun PlayerScreen(
             PlaybackQueueContent(
                 queue = state.playbackQueue,
                 isTvEpisode = state.episodeInfo != null,
-                currentMediaFileId = mediaFileId,
+                currentMediaFileId = activeMediaFileId,
                 onSelect = { item ->
                     showQueueSheet = false
-                    if (item.mediaFile.id != mediaFileId) playMedia(item.mediaFile)
+                    if (item.mediaFile.id != activeMediaFileId) playMedia(item.mediaFile)
                 },
             )
         }
@@ -1799,7 +1813,7 @@ fun PlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        state.episodeInfo?.showTitle ?: state.mediaTitle ?: title,
+                        state.episodeInfo?.showTitle ?: state.mediaTitle ?: activeTitle,
                         style = MaterialTheme.typography.titleSmall,
                     )
                     info.forEach { Text(it, color = EsperColors.Muted) }
@@ -2293,7 +2307,7 @@ private fun PlayerControlsOverlay(
                     )
                     VlcAssetButton(
                         icon = R.drawable.vlc_player_rotate,
-                        label = if (fullscreen) "Exit fullscreen" else "Toggle player orientation",
+                        label = if (fullscreen) "Exit fullscreen" else "Rotate player to landscape",
                         onClick = onToggleFullscreen,
                     )
                 }
@@ -3005,9 +3019,14 @@ private fun subtitleFontFamily(family: String): FontFamily =
     }
 
 private fun episodeLine(info: com.thepsychof.esper.data.EpisodePlaybackInfo): String {
-    val season = info.seasonNumber?.let { "S${it.toString().padStart(2, '0')}" }
-    val episode = episodeIdentifier(info.episodeNumber, info.additionalEpisodeNumbers)
-    return listOfNotNull(season, episode, info.episodeTitle).joinToString(" · ")
+    val coordinate = if (info.additionalEpisodeNumbers.isNotEmpty()) {
+        seasonEpisodeIdentifier(info.seasonNumber, info.episodeNumber, info.additionalEpisodeNumbers)
+    } else {
+        val season = info.seasonNumber?.let { "S${it.toString().padStart(2, '0')}" }
+        val episode = episodeIdentifier(info.episodeNumber)
+        listOfNotNull(season, episode).joinToString(" · ")
+    }
+    return listOfNotNull(coordinate, info.episodeTitle).joinToString(" · ")
 }
 
 private suspend fun captureVideoFrame(surface: SurfaceView, width: Int, height: Int): Bitmap =

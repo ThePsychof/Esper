@@ -12,10 +12,23 @@ fun Episode.episodeNumbers(): List<Int> =
             .forEach(::add)
     }
 
-fun episodeIdentifier(episodeNumber: Int, additionalEpisodeNumbers: List<Int> = emptyList()): String =
-    (listOf(episodeNumber) + additionalEpisodeNumbers.filter { it > 0 && it != episodeNumber })
-        .distinct()
-        .joinToString(" & ") { "E${it.toString().padStart(2, '0')}" }
+fun episodeIdentifier(episodeNumber: Int, additionalEpisodeNumbers: List<Int> = emptyList()): String {
+    val additional = additionalEpisodeNumbers.filter { it > 0 && it != episodeNumber }.distinct()
+    if (additional.isEmpty()) return "E${episodeNumber.toString().padStart(2, '0')}"
+    return "E$episodeNumber" + additional.joinToString("") { "&$it" }
+}
+
+fun seasonEpisodeIdentifier(
+    seasonNumber: Int?,
+    episodeNumber: Int,
+    additionalEpisodeNumbers: List<Int> = emptyList(),
+): String {
+    val additional = additionalEpisodeNumbers.filter { it > 0 && it != episodeNumber }.distinct()
+    if (additional.isEmpty()) {
+        return "S${(seasonNumber ?: 0).toString().padStart(2, '0')}${episodeIdentifier(episodeNumber)}"
+    }
+    return "S${seasonNumber ?: 0}E$episodeNumber" + additional.joinToString("") { "E$it" }
+}
 
 object CombinedEpisodeRules {
     fun estimatedBoundaryPositions(durationMs: Long, episodeCount: Int): List<Long> {

@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.thepsychof.esper.data.BrowseEntry
+import com.thepsychof.esper.data.episodeIdentifier
+import com.thepsychof.esper.data.episodeNumbers
 import com.thepsychof.esper.data.MediaFile
 import com.thepsychof.esper.data.WatchState
 import com.thepsychof.esper.ui.BrowseViewModel
@@ -334,7 +336,13 @@ private fun EpisodeDetailRow(
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    "E${episode?.episodeNumber ?: "?"} · ${episode?.title ?: entry.file.displayName}",
+                    "${episode?.let {
+                        if (it.episodeNumbers().size > 1) {
+                            episodeIdentifier(it.episodeNumber, it.episodeNumbers().drop(1))
+                        } else {
+                            "E${it.episodeNumber}"
+                        }
+                    } ?: "E?"} · ${episode?.title ?: entry.file.displayName}",
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 2,
                 )

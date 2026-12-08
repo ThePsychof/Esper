@@ -62,6 +62,9 @@ class CombinedEpisodeRulesTest {
         )
 
         assertEquals(listOf(3, 4, 5), episode.episodeNumbers())
-        assertEquals("E03 & E04 & E05", episodeIdentifier(3, episode.episodeNumbers().drop(1)))
+        assertEquals("E3&4&5", episodeIdentifier(3, episode.episodeNumbers().drop(1)))
+        assertEquals("E03", episodeIdentifier(3))
+        assertEquals("S2E3E4", seasonEpisodeIdentifier(2, 3, listOf(4)))
+        assertEquals("S02E03", seasonEpisodeIdentifier(2, 3))
     }
 }

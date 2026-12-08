@@ -94,9 +94,13 @@ class PlaybackRepository(private val database: EsperDatabase) {
                         title = show.title,
                         seasonNumber = seasonNumber,
                         subtitle = buildString {
-                            append("S")
-                            append((seasonNumber ?: 0).toString().padStart(2, '0'))
-                            append(episodeIdentifier(episode.episodeNumber, episode.episodeNumbers().drop(1)))
+                            append(
+                                seasonEpisodeIdentifier(
+                                    seasonNumber,
+                                    episode.episodeNumber,
+                                    episode.episodeNumbers().drop(1),
+                                ),
+                            )
                             episode.title?.takeIf(String::isNotBlank)?.let {
                                 append(" · ")
                                 append(it)

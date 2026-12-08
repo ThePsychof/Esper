@@ -311,10 +311,6 @@ fun EsperApp(
                     mediaFileId = entry.arguments?.getLong("mediaFileId")?.takeIf { it > 0 },
                     onFullscreenChanged = { playerFullscreen = it },
                     onBack = { navController.popBackStack() },
-                    onPlayNext = { file ->
-                        navController.popBackStack()
-                        openPlayer(file.contentUri, file.displayName, file.id)
-                    },
                 )
             }
             composable(
