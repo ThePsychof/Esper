@@ -1,9 +1,49 @@
+# Gradle
 .gradle/
-.kotlin/
 **/build/
-local.properties
+.kotlin/
 
-# Local Android release-signing material
+# Android Studio / IntelliJ IDEA
+.idea/caches/
+.idea/libraries/
+.idea/modules.xml
+.idea/workspace.xml
+.idea/tasks.xml
+.idea/datasources.xml
+.idea/dataSources/
+.idea/dataSources.local.xml
+.idea/shelf/
+*.iml
+
+# Android / native build output
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.ap_
+*.aab
+
+# Local configuration
+local.properties
+.env
+.env.*
+!.env.example
+
+# Android release signing material
 *.jks
 *.keystore
 keystore.properties
+
+# Logs and temporary/editor files
+*.log
+*.tmp
+*.bak
+*~
+*.swp
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
+Desktop.ini
