@@ -156,6 +156,8 @@ dependencies {
     ksp(libs.androidx.room.compiler)
 
     implementation(libs.androidx.media3.exoplayer)
+    implementation("androidx.media3:media3-ui:${libs.androidx.media3.exoplayer.get().versionConstraint.requiredVersion}")
+    implementation(libs.androidx.media3.ffmpeg)
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.core)

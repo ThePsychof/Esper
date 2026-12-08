@@ -166,6 +166,10 @@ import kotlin.math.roundToLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.graphics.toArgb
+import androidx.media3.common.text.Cue
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
 
 private val playbackSpeeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
@@ -379,27 +383,40 @@ private class PlaybackSystemControlSession(
 ) {
     private val originalBrightness =
         window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-    private val originalMusicVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+    private val preferences =
+        window?.context?.getSharedPreferences("player_brightness", Context.MODE_PRIVATE)
     private var restored = false
+
+    init {
+        applySavedBrightness()
+    }
+
+    private fun setBrightness(value: Float) {
+        window?.let {
+            val attributes = it.attributes
+            attributes.screenBrightness = value
+            it.attributes = attributes
+        }
+    }
+
+    private fun applySavedBrightness() {
+        val saved = preferences?.getFloat("level", -1f) ?: -1f
+        if (saved >= 0f) setBrightness(saved)
+    }
 
     @Synchronized
     fun restore() {
         if (restored) return
         restored = true
-        try {
-            window?.let {
-                val attributes = it.attributes
-                attributes.screenBrightness = originalBrightness
-                it.attributes = attributes
-            }
-        } finally {
-            // keep the volume the user chose
-        }
+        val current = window?.attributes?.screenBrightness ?: -1f
+        if (current >= 0f) preferences?.edit()?.putFloat("level", current)?.apply()
+        setBrightness(originalBrightness)
     }
 
     @Synchronized
     fun resume() {
         restored = false
+        applySavedBrightness()
     }
 }
 
@@ -618,7 +635,16 @@ fun PlayerScreen(
         }
     }
 
-    val controlsDisplayed = !locked && controlsVisible
+    var inPip by remember { mutableStateOf(false) }
+    DisposableEffect(activity) {
+        val host = activity as? androidx.activity.ComponentActivity
+        val listener = androidx.core.util.Consumer<androidx.core.app.PictureInPictureModeChangedInfo> {
+            inPip = it.isInPictureInPictureMode
+        }
+        host?.addOnPictureInPictureModeChangedListener(listener)
+        onDispose { host?.removeOnPictureInPictureModeChangedListener(listener) }
+    }
+    val controlsDisplayed = !locked && controlsVisible && !inPip
 
     var seekTotal by remember { mutableLongStateOf(0L) }
 
@@ -765,18 +791,11 @@ fun PlayerScreen(
         activity,
     ) {
         val playerActivity = activity ?: return@LaunchedEffect
-        playerActivity.requestedOrientation = if (fullscreen) {
-            if (playerSettings.orientationMode == "portrait") {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            }
-        } else {
-            when (playerSettings.orientationMode) {
-                "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                "landscape" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                else -> initialOrientation
-            }
+        playerActivity.requestedOrientation = when {
+            playerSettings.orientationMode == "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            fullscreen || playerSettings.orientationMode == "landscape" ->
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         }
         playerActivity.window?.let { setPlayerSystemBars(it, hidden = fullscreen) }
     }
@@ -941,6 +960,13 @@ fun PlayerScreen(
                     surface.translationY = videoTransform.translationYPx
                 }
             }
+        }
+
+        if (!state.isExternalSubtitleActive) {
+            EmbeddedSubtitles(
+                viewModel.cues, playerSettings, videoFrameBounds,
+                viewportWidthPx, viewportHeightPx, controlsDisplayed, inPip,
+            )
         }
 
         Box(
@@ -1386,7 +1412,7 @@ fun PlayerScreen(
         }
 
         PlayerSubtitleOverlay(
-            mediaSubtitleText = state.subtitleText,
+            mediaSubtitleText = null,
             externalSubtitleText = viewModel.externalSubtitleText,
             useExternalSubtitle = state.isExternalSubtitleActive,
             videoFrameBounds = videoFrameBounds,
@@ -1401,6 +1427,24 @@ fun PlayerScreen(
                 feedback = feedback,
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+
+        state.resumedFromMs?.takeIf { !inPip }?.let { resumedAt ->
+            LaunchedEffect(resumedAt) {
+                delay(5_000)
+                viewModel.dismissResume()
+            }
+            Surface(
+                modifier = Modifier.align(Alignment.BottomStart)
+                    .padding(start = 16.dp, bottom = if (controlsDisplayed) 130.dp else 24.dp),
+                color = Color.Black.copy(alpha = 0.75f),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Resumed at ${formatTime(resumedAt)}", Modifier.padding(start = 14.dp), color = Color.White)
+                    TextButton(onClick = viewModel::startOver) { Text("Start over", color = EsperColors.Cyan) }
+                }
+            }
         }
 
         screenshotMessage?.let { message ->
@@ -2229,6 +2273,15 @@ private fun PlayerControlsOverlay(
                 MxRoundButton("Screenshot", onScreenshot) {
                     EsperIcon(EsperGlyph.SCREENSHOT, null, Modifier.size(20.dp), Color.White)
                 }
+
+                MxRoundButton("Picture in picture", {
+                    runCatching {
+                        (context as? Activity)?.enterPictureInPictureMode(
+                            android.app.PictureInPictureParams.Builder()
+                                .setAspectRatio(android.util.Rational(16, 9)).build(),
+                        )
+                    }
+                }) { Text("PiP", color = Color.White, fontSize = 11.sp) }
             }
         }
 
@@ -3105,5 +3158,67 @@ private fun formatTime(timeMs: Long): String {
         "%d:%02d:%02d".format(hours, minutes, seconds)
     } else {
         "%d:%02d".format(totalSeconds / 60, seconds)
+    }
+}
+
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun EmbeddedSubtitles(
+    cueFlow: StateFlow<List<Cue>>,
+    settings: PlayerSettings,
+    bounds: PlayerVideoFrameBounds?,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+    controlsDisplayed: Boolean,
+    inPip: Boolean,
+) {
+    val cues by cueFlow.collectAsStateWithLifecycle()
+    if (bounds == null) return
+    val left = bounds.leftPx.coerceAtLeast(0f)
+    val top = bounds.topPx.coerceAtLeast(0f)
+    val modifier = with(LocalDensity.current) {
+        Modifier.absoluteOffset(left.toDp(), top.toDp()).size(
+            (minOf(bounds.rightPx, viewportWidthPx) - left).coerceAtLeast(0f).toDp(),
+            (minOf(bounds.bottomPx, viewportHeightPx) - top).coerceAtLeast(0f).toDp(),
+        )
+    }
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { SubtitleView(it) },
+            modifier = modifier,
+            update = { view ->
+                view.setStyle(
+                    CaptionStyleCompat(
+                        subtitleColor(settings.subtitleTextColor).toArgb(),
+                        subtitleBackgroundColor(settings.subtitleBackgroundColor)
+                            .copy(alpha = settings.subtitleBackgroundOpacity).toArgb(),
+                        android.graphics.Color.TRANSPARENT,
+                        when {
+                            settings.subtitleOutlineWidthDp > 0f -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                            settings.subtitleShadowEnabled -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+                            else -> CaptionStyleCompat.EDGE_TYPE_NONE
+                        },
+                        subtitleColor(settings.subtitleOutlineColor).toArgb(),
+                        when (settings.subtitleFontFamily) {
+                            "serif" -> android.graphics.Typeface.SERIF
+                            "monospace" -> android.graphics.Typeface.MONOSPACE
+                            "sans_serif" -> android.graphics.Typeface.SANS_SERIF
+                            else -> null
+                        },
+                    ),
+                )
+                if (inPip) {
+                    view.setFractionalTextSize(0.07f)
+                } else {
+                    view.setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, settings.subtitleFontSizeSp)
+                }
+                view.setBottomPaddingFraction(
+                    if (controlsDisplayed) maxOf(settings.subtitleVerticalPosition, 0.3f)
+                    else settings.subtitleVerticalPosition,
+                )
+                view.setCues(cues)
+            },
+        )
     }
 }

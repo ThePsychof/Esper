@@ -155,8 +155,8 @@ class TraktHistorySync(
     private val database: EsperDatabase,
     private val request: suspend (clientId: String, accessToken: String, body: String) ->
         TraktHistoryWriteResult = ::sendRequest,
-    private val existingHistory: suspend (clientId: String, accessToken: String) -> List<TraktRemoteHistoryEvent> =
-        ::loadHistoryEvents,
+    private val existingHistory: (suspend (clientId: String, accessToken: String) -> List<TraktRemoteHistoryEvent>)? =
+        null,
     private val onProgress: suspend (processed: Int, total: Int, title: String?) -> Unit = { _, _, _ -> },
 ) {
     suspend fun sync(
@@ -188,7 +188,16 @@ class TraktHistorySync(
             item.eventId to records.find(WATCH_EVENT_ENTITY, item.eventId, operation)
         }
         val remoteHistory = if (items.isNotEmpty()) {
-            existingHistory(clientId.trim(), accessToken.trim()).toMutableList()
+            onProgress(0, selectedEventIds.size, "Checking Trakt history…")
+            val times = items.map { Instant.parse(it.watchedAt) }
+            val history = existingHistory?.invoke(clientId.trim(), accessToken.trim())
+                ?: loadHistoryEvents(
+                    clientId.trim(),
+                    accessToken.trim(),
+                    times.min().minusSeconds(86_400).toString(),
+                    times.max().plusSeconds(86_400).toString(),
+                )
+            history.toMutableList()
         } else {
             mutableListOf()
         }
@@ -361,10 +370,12 @@ class TraktHistorySync(
         private suspend fun loadHistoryEvents(
             clientId: String,
             accessToken: String,
+            startAt: String,
+            endAt: String,
         ): List<TraktRemoteHistoryEvent> = withContext(Dispatchers.IO) {
             buildList {
-                addAll(loadHistoryKind(clientId, accessToken, "movies"))
-                addAll(loadHistoryKind(clientId, accessToken, "episodes"))
+                addAll(loadHistoryKind(clientId, accessToken, "movies", startAt, endAt))
+                addAll(loadHistoryKind(clientId, accessToken, "episodes", startAt, endAt))
             }
         }
 
@@ -372,6 +383,8 @@ class TraktHistorySync(
             clientId: String,
             accessToken: String,
             kind: String,
+            startAt: String,
+            endAt: String,
         ): List<TraktRemoteHistoryEvent> {
             val events = mutableListOf<TraktRemoteHistoryEvent>()
             var page = 1
@@ -380,6 +393,8 @@ class TraktHistorySync(
                     .buildUpon()
                     .appendQueryParameter("limit", HISTORY_PAGE_SIZE.toString())
                     .appendQueryParameter("page", page.toString())
+                    .appendQueryParameter("start_at", startAt)
+                    .appendQueryParameter("end_at", endAt)
                     .build()
                 val connection = URL(uri.toString()).openConnection() as HttpURLConnection
                 val historyPage = try {
@@ -438,6 +453,7 @@ class TraktHistorySync(
             connection.readTimeout = 20_000
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("User-Agent", "Esper-Android")
             connection.setRequestProperty("trakt-api-version", "2")
             connection.setRequestProperty("trakt-api-key", clientId)
             connection.setRequestProperty("Authorization", "Bearer $accessToken")

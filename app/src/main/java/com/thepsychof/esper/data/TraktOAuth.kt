@@ -223,6 +223,7 @@ class TraktOAuth(
                 connection.requestMethod = "POST"
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
+                connection.setRequestProperty("User-Agent", "Esper-Android")
                 connection.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(payload.toString()) }
 
                 val status = connection.responseCode
@@ -270,6 +271,7 @@ class TraktOAuth(
                 connection.readTimeout = 20_000
                 connection.instanceFollowRedirects = false
                 connection.requestMethod = "GET"
+                connection.setRequestProperty("User-Agent", "Esper-Android")
                 connection.setRequestProperty("trakt-api-version", "2")
                 connection.setRequestProperty("trakt-api-key", clientId)
                 connection.setRequestProperty("Authorization", "Bearer $accessToken")

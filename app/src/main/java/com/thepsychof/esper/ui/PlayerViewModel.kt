@@ -62,6 +62,7 @@ data class PlayerUiState(
     val subtitleDelayMs: Int = 0,
     val isExternalSubtitleActive: Boolean = false,
     val externalSubtitleError: String? = null,
+    val resumedFromMs: Long? = null,
 )
 
 data class TrackOption(
@@ -75,10 +76,21 @@ data class TrackOption(
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = PlaybackRepository(DatabaseProvider.get(application))
+    private val memory = application.getSharedPreferences("player_memory", 0)
+    private val _cues = MutableStateFlow<List<androidx.media3.common.text.Cue>>(emptyList())
+    val cues = _cues.asStateFlow()
     private val playerSettingsRepository = PlayerSettingsRepository(application)
     private val _playerSettings = MutableStateFlow(playerSettingsRepository.read())
     val playerSettings: StateFlow<PlayerSettings> = _playerSettings.asStateFlow()
-    val player: ExoPlayer = ExoPlayer.Builder(application.applicationContext).build()
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    val player: ExoPlayer = ExoPlayer.Builder(
+        application.applicationContext,
+        androidx.media3.exoplayer.DefaultRenderersFactory(application.applicationContext)
+            .setExtensionRendererMode(
+                androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
+            )
+            .setEnableDecoderFallback(true),
+    ).build()
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
     private var mediaFileId: Long? = null
@@ -132,6 +144,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun onCues(cueGroup: CueGroup) {
             if (selectedExternalSubtitle != null) return
+            _cues.value = cueGroup.cues
             val text = cueGroup.cues.mapNotNull { it.text?.toString() }
                 .filter(String::isNotBlank)
                 .joinToString("\n")
@@ -216,10 +229,42 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             player.setPlaybackSpeed(_playerSettings.value.defaultSpeed)
             if (saved != null && !saved.isWatched && saved.positionMs > 0) {
                 player.seekTo(saved.positionMs)
+                _state.value = _state.value.copy(resumedFromMs = saved.positionMs)
             }
             player.playWhenReady = true
             refresh()
+            restoreSubtitle(uri)
         }
+    }
+
+    fun dismissResume() {
+        _state.value = _state.value.copy(resumedFromMs = null)
+    }
+
+    fun startOver() {
+        player.seekTo(0)
+        dismissResume()
+    }
+
+    private fun restoreSubtitle(uri: String) {
+        val saved = memory.getString("subtitle:$uri", null)?.split('\n') ?: return
+        if (saved.size == 3) addExternalSubtitle(saved[0], saved[1], saved[2])
+    }
+
+    private fun convertToUtf8(file: File) {
+        val bytes = file.readBytes()
+        if (bytes.size < 2) return
+        val first = bytes[0].toInt() and 0xFF
+        val second = bytes[1].toInt() and 0xFF
+        if ((first == 0xFF && second == 0xFE) || (first == 0xFE && second == 0xFF)) {
+            file.writeText(String(bytes, Charsets.UTF_16))
+            return
+        }
+        if (runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)) }.isSuccess) return
+        // Many high bytes means Persian/Arabic, few means Western European
+        val high = bytes.count { (it.toInt() and 0xFF) >= 0xC0 }
+        val charset = if (high > bytes.size * 0.15) "windows-1256" else "windows-1252"
+        file.writeText(String(bytes, java.nio.charset.Charset.forName(charset)))
     }
 
     fun togglePlayback() {
@@ -302,6 +347,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                                 }
                             }
                         }
+                        if (mimeType != MimeTypes.APPLICATION_TTML) convertToUtf8(sourceFile)
                         val shiftable = mimeType == MimeTypes.APPLICATION_SUBRIP || mimeType == MimeTypes.TEXT_VTT
                         val cues = if (shiftable) {
                             SubtitleTiming.parse(sourceFile.readText(Charsets.UTF_8))
@@ -325,6 +371,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
                 externalSubtitles += subtitle
+                runCatching {
+                    getApplication<Application>().contentResolver.takePersistableUriPermission(
+                        subtitleUri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+                memory.edit().putString("subtitle:$currentUri", "$uri\n$mimeType\n$label").apply()
                 synchronized(subtitleCacheFiles) { subtitleCacheFiles += subtitle.sourceFile }
                 _state.value = _state.value.copy(externalSubtitleError = null)
                 currentUri?.let(::replaceCurrentMediaItem)
@@ -378,12 +430,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _playerSettings.value = updated
         if (updated.defaultSpeed != current.defaultSpeed) setPlaybackSpeed(updated.defaultSpeed)
         if (updated.subtitlesEnabledByDefault != current.subtitlesEnabledByDefault) {
+            memory.edit().remove("text_enabled").apply()
             if (!updated.subtitlesEnabledByDefault) deactivateExternalSubtitle()
             applySubtitlePreference()
         }
     }
 
     fun selectTrack(option: TrackOption) {
+        val language = option.group.getFormat(option.trackIndex).language?.takeIf { it != "und" }
+        if (option.trackType == C.TRACK_TYPE_TEXT) {
+            memory.edit().putBoolean("text_enabled", true).apply()
+            language?.let { memory.edit().putString("text_language", it).apply() }
+        } else if (option.trackType == C.TRACK_TYPE_AUDIO) {
+            language?.let { memory.edit().putString("audio_language", it).apply() }
+        }
         if (option.trackType == C.TRACK_TYPE_TEXT) {
             val external = externalSubtitles.firstOrNull {
                 it.supportsDelay && it.label == option.label
@@ -404,6 +464,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun disableTrackType(trackType: Int) {
+        if (trackType == C.TRACK_TYPE_TEXT) memory.edit().putBoolean("text_enabled", false).apply()
         if (trackType == C.TRACK_TYPE_TEXT) deactivateExternalSubtitle()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(trackType)
@@ -569,14 +630,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun applySubtitlePreference() {
+        val enabled = memory.getBoolean("text_enabled", _playerSettings.value.subtitlesEnabledByDefault)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !_playerSettings.value.subtitlesEnabledByDefault)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
+            .setPreferredAudioLanguage(memory.getString("audio_language", null))
+            .setPreferredTextLanguage(
+                if (externalSubtitles.isEmpty()) memory.getString("text_language", null) else null,
+            )
             .build()
     }
 
     private fun activateExternalSubtitle(subtitle: ExternalSubtitle) {
         selectedExternalSubtitle = subtitle
+        _cues.value = emptyList()
         externalSubtitleUpdateJob?.cancel()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
