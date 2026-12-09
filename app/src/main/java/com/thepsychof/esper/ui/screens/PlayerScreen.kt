@@ -799,6 +799,9 @@ fun PlayerScreen(
     LaunchedEffect(
         fullscreen,
         lockedOrientation,
+        autoFullscreenDone,
+        state.videoWidth,
+        state.videoHeight,
         playerSettings.orientationMode,
         showMoreOptions,
         showTracksMenu,
@@ -819,6 +822,8 @@ fun PlayerScreen(
             playerSettings.orientationMode == "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             fullscreen || playerSettings.orientationMode == "landscape" ->
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            autoFullscreenDone && state.videoHeight > 0 && state.videoWidth >= state.videoHeight ->
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         }
         playerActivity.window?.let { setPlayerSystemBars(it, hidden = true) }
@@ -1227,7 +1232,9 @@ fun PlayerScreen(
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
-                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
+                ),
         ) {
             if (!locked) {
                 PlayerControlsOverlay(
@@ -2108,11 +2115,6 @@ private fun PlayerGestureOverlay(feedback: GestureFeedback, modifier: Modifier =
                                 title = "VOLUME",
                             )
                         } else {
-                            Text(
-                                "BRIGHTNESS", //remove this text!
-                                color = EsperColors.Text,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
                             GestureLevelMeter(
                                 value = progress,
                                 label = feedback.label.substringAfterLast(' '),
