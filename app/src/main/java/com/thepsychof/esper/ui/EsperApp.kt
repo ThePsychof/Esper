@@ -161,7 +161,7 @@ fun EsperApp(
 
     Scaffold(
         modifier = modifier,
-        contentWindowInsets = if (isPlayerDestination && playerFullscreen) {
+        contentWindowInsets = if (isPlayerDestination) {
             WindowInsets(0, 0, 0, 0)
         } else {
             WindowInsets.safeDrawing

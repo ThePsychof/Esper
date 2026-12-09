@@ -1,7 +1,18 @@
 package com.thepsychof.esper.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -108,6 +119,7 @@ fun MediaDetailsScreen(
         else -> false
     }
     var manualMetadataTitle by remember(entry.file.id) { mutableStateOf(title) }
+    var menuOpen by remember { mutableStateOf(false) }
 
     LazyColumn(modifier.fillMaxSize()) {
         item {
@@ -132,6 +144,55 @@ fun MediaDetailsScreen(
                 ) {
                     EsperIcon(EsperGlyph.BACK, null, Modifier.size(18.dp), EsperColors.Text)
                     Text("Back")
+                }
+                Box(Modifier.align(Alignment.TopEnd).padding(14.dp)) {
+                    IconButton(
+                        onClick = { menuOpen = true },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                            .semantics { contentDescription = "More options" },
+                    ) {
+                        Text("⋮", color = EsperColors.Text, fontSize = 24.sp)
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        val watched = entry.status?.isWatched == true
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    when {
+                                        show != null && watched -> "Mark this episode unwatched"
+                                        show != null -> "Mark this episode watched"
+                                        watched -> "Mark unwatched"
+                                        else -> "Mark watched"
+                                    },
+                                )
+                            },
+                            onClick = {
+                                menuOpen = false
+                                viewModel.setFileStatus(
+                                    entry.file.id,
+                                    if (watched) WatchState.NONE else WatchState.FINISHED,
+                                )
+                            },
+                        )
+                        if (show != null) {
+                            DropdownMenuItem(
+                                text = { Text("Mark show watched") },
+                                onClick = {
+                                    menuOpen = false
+                                    viewModel.setShowStatus(show.id, WatchState.FINISHED)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Mark show unwatched") },
+                                onClick = {
+                                    menuOpen = false
+                                    viewModel.setShowStatus(show.id, WatchState.NONE)
+                                },
+                            )
+                        }
+                    }
                 }
                 Column(
                     Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(22.dp),
@@ -182,17 +243,6 @@ fun MediaDetailsScreen(
                         EsperIcon(EsperGlyph.PLAY, null, Modifier.size(18.dp), EsperColors.Background)
                         Text(if ((entry.status?.positionMs ?: 0) > 0 && entry.status?.isWatched != true) "Resume" else "Play")
                     }
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.setFileStatus(
-                                entry.file.id,
-                                if (entry.status?.isWatched == true) WatchState.NONE else WatchState.FINISHED,
-                            )
-                        },
-                    ) {
-                        EsperIcon(EsperGlyph.CHECK, null, Modifier.size(18.dp), EsperColors.Cyan)
-                        Text(if (entry.status?.isWatched == true) "Watched" else "Mark watched")
-                    }
                 }
                 if (canManuallyMatch) {
                     OutlinedTextField(
@@ -215,14 +265,6 @@ fun MediaDetailsScreen(
                         ) {
                             if (loadingKey == metadataKey) CircularProgressIndicator(Modifier.size(16.dp))
                             else Text("Search TMDB")
-                        }
-                    }
-                    if (show != null) {
-                        OutlinedButton(onClick = { viewModel.setShowStatus(show.id, WatchState.FINISHED) }) {
-                            Text("Mark show watched")
-                        }
-                        OutlinedButton(onClick = { viewModel.setShowStatus(show.id, WatchState.NONE) }) {
-                            Text("Clear")
                         }
                     }
                 }
@@ -290,12 +332,30 @@ fun MediaDetailsScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (seasonId != null) {
-                                OutlinedButton(
-                                    onClick = {
-                                        viewModel.setSeasonStatus(seasonId, WatchState.FINISHED)
-                                    },
-                                ) {
-                                    Text("Mark watched")
+                                var seasonMenu by remember { mutableStateOf(false) }
+                                Box {
+                                    IconButton(
+                                        onClick = { seasonMenu = true },
+                                        modifier = Modifier.semantics { contentDescription = "Season options" },
+                                    ) {
+                                        Text("⋮", color = EsperColors.Muted, fontSize = 22.sp)
+                                    }
+                                    DropdownMenu(expanded = seasonMenu, onDismissRequest = { seasonMenu = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text("Mark season watched") },
+                                            onClick = {
+                                                seasonMenu = false
+                                                viewModel.setSeasonStatus(seasonId, WatchState.FINISHED)
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Mark season unwatched") },
+                                            onClick = {
+                                                seasonMenu = false
+                                                viewModel.setSeasonStatus(seasonId, WatchState.NONE)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -308,6 +368,7 @@ fun MediaDetailsScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeDetailRow(
     entry: BrowseEntry,
@@ -315,9 +376,14 @@ private fun EpisodeDetailRow(
     viewModel: BrowseViewModel,
 ) {
     val episode = entry.episode
+    var menuOpen by remember { mutableStateOf(false) }
+    val watched = entry.status?.isWatched == true
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp)
-            .clickable { onPlay(entry.file) },
+            .combinedClickable(
+                onClick = { onPlay(entry.file) },
+                onLongClick = { menuOpen = true },
+            ),
         color = EsperColors.Surface,
         shape = RoundedCornerShape(14.dp),
     ) {
@@ -352,18 +418,35 @@ private fun EpisodeDetailRow(
                     color = if (entry.status?.isWatched == true) EsperColors.Cyan else EsperColors.Muted,
                 )
             }
-            OutlinedButton(
-                onClick = {
-                    episode?.let {
-                        viewModel.setEpisodeStatus(
-                            it.id,
-                            if (entry.status?.isWatched == true) WatchState.NONE else WatchState.FINISHED,
-                        )
-                    }
-                },
-                enabled = episode != null,
-            ) {
-                Text(if (entry.status?.isWatched == true) "Undo" else "Watched")
+            Box {
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.semantics { contentDescription = "Episode options" },
+                ) {
+                    Text("⋮", color = EsperColors.Muted, fontSize = 22.sp)
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Play") },
+                        onClick = {
+                            menuOpen = false
+                            onPlay(entry.file)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (watched) "Mark unwatched" else "Mark watched") },
+                        enabled = episode != null,
+                        onClick = {
+                            menuOpen = false
+                            episode?.let {
+                                viewModel.setEpisodeStatus(
+                                    it.id,
+                                    if (watched) WatchState.NONE else WatchState.FINISHED,
+                                )
+                            }
+                        },
+                    )
+                }
             }
         }
     }

@@ -65,6 +65,8 @@ import com.thepsychof.esper.ui.components.ArtworkRequest
 import com.thepsychof.esper.ui.components.ArtworkRequests
 import com.thepsychof.esper.ui.components.TitleCardLayout
 import com.thepsychof.esper.ui.theme.EsperColors
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 
 enum class BrowseSection { HOME, MOVIES, SHOWS, UNKNOWN }
 
@@ -243,10 +245,16 @@ private fun HomeCinemaScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(continueItems.take(12), key = { "continue-${it.mediaFile.id}" }) { item ->
                         val entry = entries.firstOrNull { it.file.id == item.mediaFile.id }
+                        val minutes = item.status.positionMs / 60_000
                         PosterCard(
-                            title = item.mediaFile.displayName.substringBeforeLast('.'),
-                            subtitle = "${item.status.positionMs / 60_000} min in",
-                            artwork = entry?.posterArtwork()
+                            menu = if (entry != null) {
+                                { dismiss -> EntryActionMenu(entry, onOpenDetails, dismiss, onPlay = onPlay) }
+                            } else null,
+                            title = entry?.let(::homeEntryTitle)
+                                ?: item.mediaFile.displayName.substringBeforeLast('.'),
+                            subtitle = entry?.let { "${homeEntrySubtitle(it)} · $minutes min in" }
+                                ?: "$minutes min in",
+                            artwork = entry?.let(::homeEntryArtwork)
                                 ?: ArtworkRequests.local(item.mediaFile.displayName.substringBeforeLast('.')),
                             watched = false,
                             progress = if (item.status.durationMs > 0) {
@@ -302,6 +310,7 @@ private fun HomeShowRow(
             val showEpisodes = episodesByShow[show.id].orEmpty()
             val watched = showEpisodes.count { it.status?.isWatched == true }
             PosterCard(
+                menu = { dismiss -> EntryActionMenu(entry, onOpenDetails, dismiss, showLevel = true) },
                 title = show.title,
                 subtitle = homeShowEpisodeSubtitle(showEpisodes),
                 artwork = ArtworkRequests.showPoster(show, entry.file.id),
@@ -435,6 +444,7 @@ private fun MovieBrowseScreen(
                 items(filtered, key = { "movie-grid-${it.file.id}" }) { entry ->
                     val movie = entry.movie!!
                     PosterCard(
+                        menu = { dismiss -> EntryActionMenu(entry, onOpenDetails, dismiss) },
                         title = movie.title,
                         subtitle = movie.year?.toString() ?: entry.statusLabel(),
                         artwork = ArtworkRequests.moviePoster(movie),
@@ -523,7 +533,8 @@ private fun ShowBrowseScreen(
                     val showEpisodes = episodesByShow[show.id].orEmpty()
                     val watched = showEpisodes.count { it.status?.isWatched == true }
                     PosterCard(
-                        title = show.title,
+                        menu = { dismiss -> EntryActionMenu(entry, onOpenDetails, dismiss, showLevel = true) },
+                title = show.title,
                         subtitle = "$watched / ${showEpisodes.size} episodes watched",
                         artwork = ArtworkRequests.showPoster(show, entry.file.id),
                         watched = showEpisodes.isNotEmpty() && watched == showEpisodes.size,
@@ -542,13 +553,32 @@ private fun BulkWatchStatusActions(
     onMarkAllWatched: () -> Unit,
     onClearStatuses: () -> Unit,
 ) {
+    var pending by remember { mutableStateOf<Boolean?>(null) }
+    pending?.let { markWatched ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = {
+                Text(if (markWatched) "Mark everything as watched?" else "Clear every watch status?")
+            },
+            text = { Text("This changes every title in this list.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (markWatched) onMarkAllWatched() else onClearStatuses()
+                        pending = null
+                    },
+                ) { Text("Confirm") }
+            },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } },
+        )
+    }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
         if (maxWidth < 360.dp) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onMarkAllWatched, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(	onClick = { pending = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("Mark all watched")
                 }
-                OutlinedButton(onClick = onClearStatuses, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { pending = false }, modifier = Modifier.fillMaxWidth()) {
                     Text("Clear statuses")
                 }
             }
@@ -558,13 +588,13 @@ private fun BulkWatchStatusActions(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
-                    onClick = onMarkAllWatched,
+                    	onClick = { pending = true },
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("Mark all watched", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
-                    onClick = onClearStatuses,
+                    onClick = { pending = false },
                     modifier = Modifier.weight(1f),
                 ) {
                     Text("Clear statuses", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -648,6 +678,7 @@ private fun MediaRow(
     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         items(entries, key = { "media-row-${it.file.id}" }) { entry ->
             PosterCard(
+                menu = { dismiss -> EntryActionMenu(entry, onOpenDetails, dismiss) },
                 title = entry.movie?.title ?: entry.show?.title ?: entry.file.displayName.substringBeforeLast('.'),
                 subtitle = entry.movie?.year?.toString() ?: entry.statusLabel(),
                 artwork = entry.posterArtwork(),
@@ -670,6 +701,7 @@ private fun HomeMediaRow(
     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         items(entries, key = { "home-media-row-${it.file.id}" }) { entry ->
             PosterCard(
+                menu = { dismiss -> EntryActionMenu(entry, onOpenDetails, dismiss, onPlay = onPlay) },
                 title = homeEntryTitle(entry),
                 subtitle = homeEntrySubtitle(entry),
                 artwork = homeEntryArtwork(entry),
@@ -694,6 +726,7 @@ private fun PosterRow(
     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         items(entries, key = { "poster-row-${it.file.id}" }) { entry ->
             PosterCard(
+                menu = { dismiss -> EntryActionMenu(entry, onOpenDetails, dismiss) },
                 title = entry.movie?.title ?: entry.show?.title ?: entry.file.displayName.substringBeforeLast('.'),
                 subtitle = entry.movie?.year?.toString() ?: entry.statusLabel(),
                 artwork = entry.posterArtwork(),
@@ -808,4 +841,61 @@ private fun BrowseEntry.posterArtwork(): ArtworkRequest = when {
     movie != null -> ArtworkRequests.moviePoster(movie)
     show != null -> ArtworkRequests.showPoster(show, file.id)
     else -> ArtworkRequests.local(file.displayName.substringBeforeLast('.'))
+}
+
+
+@Composable
+private fun EntryActionMenu(
+    entry: BrowseEntry,
+    onOpenDetails: (Long) -> Unit,
+    dismiss: () -> Unit,
+    onPlay: ((MediaFile) -> Unit)? = null,
+    showLevel: Boolean = false,
+) {
+    val viewModel: BrowseViewModel = viewModel()
+    val watched = entry.status?.isWatched == true
+    val show = entry.show
+    if (onPlay != null && !showLevel) {
+        DropdownMenuItem(
+            text = { Text("Play") },
+            onClick = {
+                dismiss()
+                onPlay(entry.file)
+            },
+        )
+    }
+    DropdownMenuItem(
+        text = { Text("Open details") },
+        onClick = {
+            dismiss()
+            onOpenDetails(entry.file.id)
+        },
+    )
+    if (show != null && showLevel) {
+        DropdownMenuItem(
+            text = { Text("Mark show watched") },
+            onClick = {
+                dismiss()
+                viewModel.setShowStatus(show.id, WatchState.FINISHED)
+            },
+        )
+        DropdownMenuItem(
+            text = { Text("Mark show unwatched") },
+            onClick = {
+                dismiss()
+                viewModel.setShowStatus(show.id, WatchState.NONE)
+            },
+        )
+    } else {
+        DropdownMenuItem(
+            text = { Text(if (watched) "Mark unwatched" else "Mark watched") },
+            onClick = {
+                dismiss()
+                viewModel.setFileStatus(
+                    entry.file.id,
+                    if (watched) WatchState.NONE else WatchState.FINISHED,
+                )
+            },
+        )
+    }
 }

@@ -6,7 +6,12 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -139,6 +144,7 @@ fun ArtworkImage(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PosterCard(
     title: String,
@@ -149,11 +155,22 @@ fun PosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     accessibilityLabel: String? = null,
+    menu: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
     Column(
         modifier
             .widthPoster()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = menu?.let {
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menuOpen = true
+                    }
+                },
+            )
             .semantics { contentDescription = accessibilityLabel ?: "Open $title details" },
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
@@ -196,6 +213,11 @@ fun PosterCard(
                 Box(Modifier.padding(5.dp).size(18.dp), contentAlignment = Alignment.Center) {
                     EsperIcon(EsperGlyph.CHECK, "Watched", Modifier.fillMaxSize(), EsperColors.Cyan)
                 }
+                }
+            }
+            if (menu != null) {
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    menu { menuOpen = false }
                 }
             }
         }

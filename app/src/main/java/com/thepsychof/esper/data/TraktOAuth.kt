@@ -110,7 +110,7 @@ class TraktOAuth(
             MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
             Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
         )
-        settings.setSecret(
+        settings.setPending(
             IntegrationSettingsRepository.TRAKT_PENDING_AUTH,
             JSONObject().put("verifier", verifier).put("state", state).toString(),
         )
@@ -129,7 +129,7 @@ class TraktOAuth(
         require(isExpectedTraktCallback(callback.toString(), redirectUri)) {
             "Trakt returned to an unexpected callback URL."
         }
-        val pending = settings.getSecret(IntegrationSettingsRepository.TRAKT_PENDING_AUTH)
+        val pending = settings.getPending(IntegrationSettingsRepository.TRAKT_PENDING_AUTH)
             ?: throw TraktOAuthException("This Trakt sign-in request expired. Start again.")
         val expected = JSONObject(pending)
         val parameters = parseTraktOAuthCallbackParameters(callback.toString())
@@ -166,9 +166,15 @@ class TraktOAuth(
                 account.username,
                 account.accountId,
             )
+            if (settings.getSecret(IntegrationSettingsRepository.TRAKT_ACCESS_TOKEN).isNullOrBlank()) {
+                settings.clearTraktCredentials()
+                throw TraktOAuthException(
+                    "This phone's secure storage could not keep the Trakt login. Restart the phone and try again.",
+                )
+            }
             return account
         } finally {
-            settings.setSecret(IntegrationSettingsRepository.TRAKT_PENDING_AUTH, "")
+            settings.setPending(IntegrationSettingsRepository.TRAKT_PENDING_AUTH, "")
         }
     }
 

@@ -107,7 +107,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             try {
-                val pendingCallback = settings.getSecret(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK)
+                val pendingCallback = settings.getPending(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK)
                 if (!pendingCallback.isNullOrBlank()) {
                     handleAuthorizationCallback(Uri.parse(pendingCallback))
                 }
@@ -286,7 +286,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
             var completed = false
             var callbackPersisted = false
             try {
-                settings.setSecret(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK, callbackValue)
+                settings.setPending(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK, callbackValue)
                 callbackPersisted = true
                 val account = oauth.completeAuthorization(callback)
                 _message.value = "Connected to Trakt as @${account.username}."
@@ -299,7 +299,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 if (completed && callbackPersisted) {
                     try {
-                        settings.setSecret(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK, "")
+                        settings.setPending(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK, "")
                     } catch (error: Exception) {
                         _error.value = "Trakt sign-in finished, but its pending callback could not be cleared."
                         android.util.Log.e(TAG, "Could not clear the completed Trakt callback.", error)

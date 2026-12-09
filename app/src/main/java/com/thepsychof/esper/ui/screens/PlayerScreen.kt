@@ -18,7 +18,6 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
-import android.text.format.DateFormat
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.Window
@@ -33,8 +32,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -57,8 +57,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,15 +65,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -102,7 +96,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -158,7 +154,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.util.Date
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -170,13 +165,18 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.media3.common.text.Cue
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 
-private val playbackSpeeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+internal val playbackSpeeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
 private enum class TrackDialog { AUDIO, SUBTITLES }
 private enum class PlayerGesture { SEEK, BRIGHTNESS, VOLUME }
 private enum class PlaybackLockIndicator { LOCK, UNLOCK }
-private enum class ScreenFitMode(val label: String, val zoom: Float = 1f) {
+internal enum class ScreenFitMode(val label: String, val zoom: Float = 1f) {
     FIT("Fit"),
     FILL("Fill"),
     ZOOM("Zoom", 1.18f);
@@ -345,6 +345,16 @@ internal fun playerSubtitleControlClearancePx(
     )
 }
 
+@Suppress("DEPRECATION")
+private fun currentDisplayRotation(activity: Activity?): Int {
+    if (activity == null) return android.view.Surface.ROTATION_90
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        activity.display?.rotation ?: android.view.Surface.ROTATION_90
+    } else {
+        activity.windowManager.defaultDisplay.rotation
+    }
+}
+
 private fun currentPlaybackBrightness(activity: Activity?): Float {
     val windowBrightness = activity?.window?.attributes?.screenBrightness
     if (windowBrightness != null && windowBrightness in 0f..1f) return windowBrightness
@@ -492,7 +502,9 @@ fun PlayerScreen(
     var screenshotInProgress by remember { mutableStateOf(false) }
     var screenshotFailed by remember { mutableStateOf(false) }
     var locked by rememberSaveable { mutableStateOf(false) }
+    var lockedOrientation by rememberSaveable { mutableStateOf<Int?>(null) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var autoFullscreenDone by rememberSaveable(activeUri) { mutableStateOf(false) }
     var screenFitMode by rememberSaveable(activeUri, playerSettings.defaultFitMode) {
         mutableStateOf(ScreenFitMode.fromKey(playerSettings.defaultFitMode))
     }
@@ -692,6 +704,15 @@ fun PlayerScreen(
     }
     LaunchedEffect(fullscreen) {
         onFullscreenChanged(fullscreen)
+        if (!fullscreen) lockedOrientation = null
+    }
+    LaunchedEffect(state.videoWidth, state.videoHeight) {
+        if (!autoFullscreenDone && state.videoWidth > 0 && state.videoHeight > 0) {
+            autoFullscreenDone = true
+            if (playerSettings.orientationMode != "portrait" && state.videoWidth >= state.videoHeight) {
+                fullscreen = true
+            }
+        }
     }
     LaunchedEffect(state.isPlaying, locked) {
         if (!viewModel.player.playWhenReady && !locked && !gestureInProgress) controlsVisible = true
@@ -777,6 +798,7 @@ fun PlayerScreen(
     }
     LaunchedEffect(
         fullscreen,
+        lockedOrientation,
         playerSettings.orientationMode,
         showMoreOptions,
         showTracksMenu,
@@ -791,18 +813,20 @@ fun PlayerScreen(
         activity,
     ) {
         val playerActivity = activity ?: return@LaunchedEffect
+        val lockedNow = lockedOrientation
         playerActivity.requestedOrientation = when {
+            lockedNow != null -> lockedNow
             playerSettings.orientationMode == "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             fullscreen || playerSettings.orientationMode == "landscape" ->
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         }
-        playerActivity.window?.let { setPlayerSystemBars(it, hidden = fullscreen) }
+        playerActivity.window?.let { setPlayerSystemBars(it, hidden = true) }
     }
     DisposableEffect(lifecycleOwner, activity, fullscreen) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                activity?.window?.let { setPlayerSystemBars(it, hidden = fullscreen) }
+                activity?.window?.let { setPlayerSystemBars(it, hidden = true) }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -869,10 +893,6 @@ fun PlayerScreen(
             showMoreOptions || showTracksMenu -> {
                 showMoreOptions = false
                 showTracksMenu = false
-            }
-            fullscreen -> {
-                fullscreen = false
-                markInteraction()
             }
             else -> viewModel.persistPosition(onBack)
         }
@@ -1206,7 +1226,8 @@ fun PlayerScreen(
             visible = controlsDisplayed,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
         ) {
             if (!locked) {
                 PlayerControlsOverlay(
@@ -1239,10 +1260,7 @@ fun PlayerScreen(
                 fitMode = screenFitMode,
                 onBack = {
                     markInteraction()
-                    when {
-                        fullscreen -> fullscreen = false
-                        else -> viewModel.persistPosition(onBack)
-                    }
+                    viewModel.persistPosition(onBack)
                 },
                 onMoreClick = {
                     markInteraction()
@@ -1331,6 +1349,23 @@ fun PlayerScreen(
                 },
                 onToggleRemainingTime = { showRemainingTime = !showRemainingTime },
                 onMoreInteraction = ::markInteraction,
+                rotationLocked = lockedOrientation != null,
+                onRotateLock = {
+                    if (lockedOrientation != null) {
+                        lockedOrientation = null
+                        gestureFeedback = GestureFeedback("Rotation unlocked")
+                    } else {
+                        lockedOrientation =
+                            if (currentDisplayRotation(activity) == android.view.Surface.ROTATION_270) {
+                                ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                            }
+                        fullscreen = true
+                        gestureFeedback = GestureFeedback("Landscape locked")
+                    }
+                    markInteraction()
+                },
                 onScreenshot = {
                     markInteraction()
                     requestScreenshot()
@@ -1475,7 +1510,7 @@ fun PlayerScreen(
         AlertDialog(
             onDismissRequest = { showTrackDialog = null },
             title = {
-                ApplyPlayerDialogSystemBars(fullscreen, activity)
+                ApplyPlayerDialogSystemBars(true, activity)
                 Text(if (dialog == TrackDialog.AUDIO) "Audio tracks" else "Subtitles")
             },
             containerColor = EsperColors.Surface,
@@ -1577,7 +1612,7 @@ fun PlayerScreen(
         AlertDialog(
             onDismissRequest = { showSpeedDialog = false },
             title = {
-                ApplyPlayerDialogSystemBars(fullscreen, activity)
+                ApplyPlayerDialogSystemBars(true, activity)
                 Text("Playback speed")
             },
             containerColor = EsperColors.Surface,
@@ -1609,7 +1644,7 @@ fun PlayerScreen(
         AlertDialog(
             onDismissRequest = { showFitDialog = false },
             title = {
-                ApplyPlayerDialogSystemBars(fullscreen, activity)
+                ApplyPlayerDialogSystemBars(true, activity)
                 Text("Screen fit")
             },
             containerColor = EsperColors.Surface,
@@ -1644,7 +1679,7 @@ fun PlayerScreen(
                 markInteraction()
             },
             title = {
-                ApplyPlayerDialogSystemBars(fullscreen, activity)
+                ApplyPlayerDialogSystemBars(true, activity)
                 Text("Video size and position")
             },
             containerColor = EsperColors.Surface,
@@ -1714,7 +1749,7 @@ fun PlayerScreen(
         AlertDialog(
             onDismissRequest = { showSubtitleStyleDialog = false },
             title = {
-                ApplyPlayerDialogSystemBars(fullscreen, activity)
+                ApplyPlayerDialogSystemBars(true, activity)
                 Text("Subtitle appearance")
             },
             containerColor = EsperColors.Surface,
@@ -1845,7 +1880,7 @@ fun PlayerScreen(
         AlertDialog(
             onDismissRequest = { showPlayerSettingsDialog = false },
             title = {
-                ApplyPlayerDialogSystemBars(fullscreen, activity)
+                ApplyPlayerDialogSystemBars(true, activity)
                 Text("Player settings")
             },
             containerColor = EsperColors.Surface,
@@ -1870,7 +1905,7 @@ fun PlayerScreen(
             containerColor = EsperColors.Surface,
             contentColor = EsperColors.Text,
         ) {
-            ApplyPlayerDialogSystemBars(fullscreen, activity)
+            ApplyPlayerDialogSystemBars(true, activity)
             PlaybackQueueContent(
                 queue = state.playbackQueue,
                 isTvEpisode = state.episodeInfo != null,
@@ -1890,7 +1925,7 @@ fun PlayerScreen(
         AlertDialog(
             onDismissRequest = { showInfoDialog = false },
             title = {
-                ApplyPlayerDialogSystemBars(fullscreen, activity)
+                ApplyPlayerDialogSystemBars(true, activity)
                 Text("Playback information")
             },
             containerColor = EsperColors.Surface,
@@ -2074,7 +2109,7 @@ private fun PlayerGestureOverlay(feedback: GestureFeedback, modifier: Modifier =
                             )
                         } else {
                             Text(
-                                "BRIGHTNESS",
+                                "BRIGHTNESS", //remove this text!
                                 color = EsperColors.Text,
                                 style = MaterialTheme.typography.labelMedium,
                             )
@@ -2133,7 +2168,7 @@ private fun GestureLevelMeter(
     }
 }
 
-// Adapted from VLC Android's player_hud.xml and player_hud_right.xml, with Esper/Media3 playback callbacks.
+// Player controls overlay (MX-style layout).
 @Composable
 private fun PlayerControlsOverlay(
     hasLibraryItem: Boolean,
@@ -2192,6 +2227,8 @@ private fun PlayerControlsOverlay(
     onOpenVideoAdjustment: () -> Unit,
     onToggleRemainingTime: () -> Unit,
     onMoreInteraction: () -> Unit,
+    rotationLocked: Boolean,
+    onRotateLock: () -> Unit,
     onScreenshot: () -> Unit,
 ) {
     val remaining = (duration - statePosition).coerceAtLeast(0)
@@ -2211,15 +2248,6 @@ private fun PlayerControlsOverlay(
         else -> WatchState.ACTIVE
     }
     val context = LocalContext.current
-    var clockText by remember(context) {
-        mutableStateOf(DateFormat.getTimeFormat(context).format(Date()))
-    }
-    LaunchedEffect(context) {
-        while (true) {
-            delay(30_000L)
-            clockText = DateFormat.getTimeFormat(context).format(Date())
-        }
-    }
 
     Box(Modifier.fillMaxSize()) {
         Box(
@@ -2243,19 +2271,19 @@ private fun PlayerControlsOverlay(
                 Modifier.fillMaxWidth().padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                VlcGlyphButton(EsperGlyph.BACK, "Back", onBack)
+                PlayerGlyphButton(EsperGlyph.BACK, "Back", onBack)
                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     Text(title, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     episodeLine?.let {
                         Text(it, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                VlcGlyphButton(EsperGlyph.VOLUME, "Audio tracks", onAudio)
+                PlayerGlyphButton(EsperGlyph.VOLUME, "Audio tracks", onAudio)
                 TextButton(onClick = onSubtitles) { Text("CC", color = Color.White) }
                 if (playbackQueue.size > 1 || isTvEpisode) {
-                    VlcGlyphButton(EsperGlyph.QUEUE, "Playback queue", onOpenQueue)
+                    PlayerGlyphButton(EsperGlyph.QUEUE, "Playback queue", onOpenQueue)
                 }
-                VlcAssetButton(R.drawable.vlc_player_more, "More options", onMoreClick, iconSize = 24.dp)
+                PlayerAssetButton(R.drawable.vlc_player_more, "More options", onMoreClick, iconSize = 24.dp)
             }
             Row(
                 Modifier.padding(horizontal = 16.dp),
@@ -2264,7 +2292,12 @@ private fun PlayerControlsOverlay(
                 MxRoundButton("Playback speed", onSpeed) {
                     Text("${speed}×", color = Color.White, fontSize = 11.sp)
                 }
-                MxRoundButton("Rotate", onToggleFullscreen) {
+                MxRoundButton(
+                    label = if (rotationLocked) "Rotation locked. Tap to unlock" else "Rotate. Hold to lock landscape",
+                    onClick = onToggleFullscreen,
+                    onLongClick = onRotateLock,
+                    highlighted = rotationLocked,
+                ) {
                     Image(
                         painterResource(R.drawable.vlc_player_rotate), null, Modifier.size(22.dp),
                         colorFilter = ColorFilter.tint(Color.White),
@@ -2334,7 +2367,7 @@ private fun PlayerControlsOverlay(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(formatTime(sliderPosition), color = Color.White, fontSize = 12.sp)
-                VlcTimeline(
+                PlayerTimeline(
                     position = sliderPosition,
                     duration = duration,
                     episodeCount = episodeCount,
@@ -2351,66 +2384,37 @@ private fun PlayerControlsOverlay(
             }
             Box(Modifier.fillMaxWidth()) {
                 Box(Modifier.align(Alignment.CenterStart)) {
-                    VlcGlyphButton(EsperGlyph.LOCK, "Lock controls", onToggleLock)
+                    PlayerGlyphButton(EsperGlyph.LOCK, "Lock controls", onToggleLock)
                 }
                 Row(
                     Modifier.align(Alignment.Center),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    VlcAssetButton(
+                    PlayerAssetButton(
                         icon = if (previousMediaFile != null) R.drawable.vlc_player_previous else R.drawable.vlc_player_rewind,
                         label = if (previousMediaFile != null) "Previous" else "Rewind",
                         onClick = { if (previousMediaFile != null) onPrevious(previousMediaFile) else onRewind() },
                     )
-                    VlcAssetButton(
+                    PlayerAssetButton(
                         icon = if (playing && !ended) R.drawable.vlc_player_pause else R.drawable.vlc_player_play,
                         label = if (playing && !ended) "Pause" else "Play",
                         onClick = onPlayPause,
                         buttonSize = 56.dp,
                         iconSize = 44.dp,
                     )
-                    VlcAssetButton(
+                    PlayerAssetButton(
                         icon = if (nextMediaFile != null) R.drawable.vlc_player_next else R.drawable.vlc_player_forward,
                         label = if (nextMediaFile != null) "Next" else "Forward",
                         onClick = { if (nextMediaFile != null) onNext(nextMediaFile) else onForward() },
                     )
                 }
                 Box(Modifier.align(Alignment.CenterEnd)) {
-                    VlcAssetButton(R.drawable.vlc_player_ratio, "Screen fit", onOpenFit)
+                    PlayerAssetButton(R.drawable.vlc_player_ratio, "Screen fit", onOpenFit)
                 }
             }
         }
 
-        if (tracksExpanded) {
-            Surface(
-                modifier = Modifier.align(Alignment.BottomStart)
-                    .padding(start = 16.dp, bottom = if (compact) 62.dp else 74.dp)
-                    .widthIn(max = 280.dp),
-                color = EsperColors.Surface,
-                shape = RoundedCornerShape(8.dp),
-                shadowElevation = 8.dp,
-            ) {
-                Column {
-                    DropdownMenuItem(
-                        text = { Text("Audio tracks") },
-                        onClick = {
-                            onTracksMenuDismiss()
-                            onOpenTracks(TrackDialog.AUDIO)
-                            onMoreInteraction()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Subtitles") },
-                        onClick = {
-                            onTracksMenuDismiss()
-                            onOpenTracks(TrackDialog.SUBTITLES)
-                            onMoreInteraction()
-                        },
-                    )
-                }
-            }
-        }
 
         if (moreExpanded) {
             Surface(
@@ -2486,17 +2490,37 @@ private fun PlayerControlsOverlay(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MxRoundButton(label: String, onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun MxRoundButton(
+    label: String,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    highlighted: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
     Box(
-        Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
-            .clickable(onClick = onClick).semantics { contentDescription = label },
+        Modifier.size(40.dp).clip(CircleShape)
+            .background(
+                if (highlighted) EsperColors.Cyan.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.45f),
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick?.let { action ->
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        action()
+                    }
+                },
+            )
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) { content() }
 }
 
 @Composable
-private fun VlcAssetButton(
+private fun PlayerAssetButton(
     icon: Int,
     label: String,
     onClick: () -> Unit,
@@ -2531,7 +2555,7 @@ private fun VlcAssetButton(
 }
 
 @Composable
-private fun VlcGlyphButton(glyph: EsperGlyph, label: String, onClick: () -> Unit) {
+private fun PlayerGlyphButton(glyph: EsperGlyph, label: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(48.dp)
@@ -2544,41 +2568,9 @@ private fun VlcGlyphButton(glyph: EsperGlyph, label: String, onClick: () -> Unit
     }
 }
 
-@Composable
-private fun VlcQuickAction(
-    label: String,
-    value: String,
-    glyph: EsperGlyph?,
-    onClick: () -> Unit,
-) {
-    Surface(
-        modifier = Modifier.height(32.dp),
-        onClick = onClick,
-        color = Color.Black.copy(alpha = 0.48f),
-        shape = RoundedCornerShape(6.dp),
-    ) {
-        Row(
-            Modifier.padding(horizontal = 9.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (glyph != null) {
-                EsperIcon(glyph, null, Modifier.size(16.dp), EsperColors.Text)
-            } else if (value == "CC") {
-                Text("CC", color = EsperColors.Text, style = MaterialTheme.typography.labelSmall)
-            }
-            Text(
-                if (value == "CC") label else "$label $value",
-                color = EsperColors.Text,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-            )
-        }
-    }
-}
 
 @Composable
-private fun VlcTimeline(
+private fun PlayerTimeline(
     position: Long,
     duration: Long,
     episodeCount: Int,
@@ -2702,321 +2694,6 @@ private fun TrackChoice(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PlayerSettingsPanel(
-    settings: PlayerSettings,
-    onUpdate: ((PlayerSettings) -> PlayerSettings) -> Unit,
-) {
-    Column(
-        Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        SettingsSection("Playback")
-        SettingsChoiceRow(
-            "Default speed",
-            playbackSpeeds.map { it to "${it}×" },
-            settings.defaultSpeed,
-        ) { speed -> onUpdate { it.copy(defaultSpeed = speed) } }
-        SettingsChoiceRow(
-            "Double-tap seek",
-            listOf(5, 10, 15, 30).map { it to "${it}s" },
-            settings.doubleTapSeekSeconds,
-        ) { seconds -> onUpdate { it.copy(doubleTapSeekSeconds = seconds) } }
-        SettingsChoiceRow(
-            "Auto-hide controls",
-            listOf(2, 3, 5, 10).map { it to "${it}s" },
-            settings.autoHideSeconds,
-        ) { seconds -> onUpdate { it.copy(autoHideSeconds = seconds) } }
-        SettingsChoiceRow(
-            "Default screen fit",
-            ScreenFitMode.entries.map { it.key to it.label },
-            settings.defaultFitMode,
-        ) { key -> onUpdate { it.copy(defaultFitMode = key) } }
-        SettingsChoiceRow(
-            "Orientation",
-            listOf("system" to "Auto", "portrait" to "Portrait", "landscape" to "Landscape"),
-            settings.orientationMode,
-        ) { orientation -> onUpdate { it.copy(orientationMode = orientation) } }
-        SettingsToggleRow("Brightness gestures", settings.brightnessGesturesEnabled) { enabled ->
-            onUpdate { it.copy(brightnessGesturesEnabled = enabled) }
-        }
-        SettingsToggleRow("Volume gestures", settings.volumeGesturesEnabled) { enabled ->
-            onUpdate { it.copy(volumeGesturesEnabled = enabled) }
-        }
-
-        SettingsSection("Subtitles")
-        Text("Font size · ${settings.subtitleFontSizeSp.roundToInt()} sp", color = EsperColors.Muted)
-        Slider(
-            value = settings.subtitleFontSizeSp,
-            onValueChange = { size -> onUpdate { it.copy(subtitleFontSizeSp = size) } },
-            valueRange = 14f..42f,
-            colors = playerSliderColors(),
-        )
-        SettingsChoiceRow(
-            "Font family",
-            listOf(
-                "default" to "Default",
-                "sans_serif" to "Sans",
-                "serif" to "Serif",
-                "monospace" to "Mono",
-            ),
-            settings.subtitleFontFamily,
-        ) { family -> onUpdate { it.copy(subtitleFontFamily = family) } }
-        SettingsChoiceRow(
-            "Text color",
-            listOf(
-                "white" to "White",
-                "yellow" to "Yellow",
-                "cyan" to "Cyan",
-                "red" to "Red",
-                "green" to "Green",
-            ),
-            settings.subtitleTextColor,
-        ) { color -> onUpdate { it.copy(subtitleTextColor = color) } }
-        SettingsChoiceRow(
-            "Background color",
-            listOf(
-                "black" to "Black",
-                "charcoal" to "Charcoal",
-                "navy" to "Navy",
-                "purple" to "Purple",
-            ),
-            settings.subtitleBackgroundColor,
-        ) { color -> onUpdate { it.copy(subtitleBackgroundColor = color) } }
-        Text(
-            "Background opacity · ${(settings.subtitleBackgroundOpacity * 100).roundToInt()}%",
-            color = EsperColors.Muted,
-        )
-        Slider(
-            value = settings.subtitleBackgroundOpacity,
-            onValueChange = { value -> onUpdate { it.copy(subtitleBackgroundOpacity = value) } },
-            valueRange = 0f..1f,
-            colors = playerSliderColors(),
-        )
-        Text("Text outline · ${settings.subtitleOutlineWidthDp.roundToInt()} dp", color = EsperColors.Muted)
-        Slider(
-            value = settings.subtitleOutlineWidthDp,
-            onValueChange = { width -> onUpdate { it.copy(subtitleOutlineWidthDp = width) } },
-            valueRange = 0f..4f,
-            colors = playerSliderColors(),
-        )
-        SettingsChoiceRow(
-            "Outline color",
-            listOf("black" to "Black", "white" to "White", "yellow" to "Yellow"),
-            settings.subtitleOutlineColor,
-        ) { color -> onUpdate { it.copy(subtitleOutlineColor = color) } }
-        SettingsToggleRow("Text shadow", settings.subtitleShadowEnabled) { enabled ->
-            onUpdate { it.copy(subtitleShadowEnabled = enabled) }
-        }
-        Text(
-            "Vertical position · ${(settings.subtitleVerticalPosition * 100).roundToInt()}%",
-            color = EsperColors.Muted,
-        )
-        Slider(
-            value = settings.subtitleVerticalPosition,
-            onValueChange = { value -> onUpdate { it.copy(subtitleVerticalPosition = value) } },
-            valueRange = 0.05f..0.45f,
-            colors = playerSliderColors(),
-        )
-        SettingsToggleRow("Enable subtitles by default", settings.subtitlesEnabledByDefault) { enabled ->
-            onUpdate { it.copy(subtitlesEnabledByDefault = enabled) }
-        }
-        Text(
-            "Subtitle timing is stored per title when a supported external SRT or WebVTT track is selected.",
-            color = EsperColors.Muted,
-            style = MaterialTheme.typography.bodySmall,
-        )
-
-        SettingsSection("Episodes")
-        SettingsToggleRow("Automatically play next episode", settings.autoPlayNextEpisode) { enabled ->
-            onUpdate { it.copy(autoPlayNextEpisode = enabled) }
-        }
-        SettingsChoiceRow(
-            "Next episode countdown",
-            listOf(3, 5, 8, 10, 15, 20).map { it to "${it}s" },
-            settings.nextEpisodeCountdownSeconds,
-        ) { seconds -> onUpdate { it.copy(nextEpisodeCountdownSeconds = seconds) } }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun <T> SettingsChoiceRow(
-    title: String,
-    options: List<Pair<T, String>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.labelMedium, color = EsperColors.Muted)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            options.forEach { (value, label) ->
-                FilterChip(
-                    selected = selected == value,
-                    onClick = { onSelect(value) },
-                    label = { Text(label) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsToggleRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, modifier = Modifier.weight(1f), color = EsperColors.Text)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun SettingsSection(title: String) {
-    Text(
-        title.uppercase(),
-        color = EsperColors.Cyan,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Bold,
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PlaybackQueueContent(
-    queue: List<PlaybackQueueItem>,
-    isTvEpisode: Boolean,
-    currentMediaFileId: Long?,
-    onSelect: (PlaybackQueueItem) -> Unit,
-) {
-    val seasons = remember(queue) { queue.mapNotNull { it.seasonNumber }.distinct().sorted() }
-    var selectedSeason by remember(queue) { mutableStateOf<Int?>(null) }
-    val visibleItems = remember(queue, selectedSeason) {
-        if (selectedSeason == null) queue else queue.filter { it.seasonNumber == selectedSeason }
-    }
-
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(max = 680.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            if (isTvEpisode) "Episodes" else "Playback queue",
-            style = MaterialTheme.typography.titleLarge,
-            color = EsperColors.Text,
-        )
-        if (isTvEpisode && seasons.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(
-                    selected = selectedSeason == null,
-                    onClick = { selectedSeason = null },
-                    label = { Text("All seasons") },
-                )
-                seasons.forEach { season ->
-                    FilterChip(
-                        selected = selectedSeason == season,
-                        onClick = { selectedSeason = season },
-                        label = { Text("Season $season") },
-                    )
-                }
-            }
-        }
-        if (visibleItems.isEmpty()) {
-            Text("No playable items are available.", color = EsperColors.Muted)
-        } else {
-            LazyColumn(
-                Modifier.fillMaxWidth().heightIn(max = 540.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(visibleItems, key = { it.mediaFile.id }) { item ->
-                    PlaybackQueueRow(
-                        item = item,
-                        selected = item.mediaFile.id == currentMediaFileId,
-                        onClick = { onSelect(item) },
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-}
-
-@Composable
-private fun PlaybackQueueRow(
-    item: PlaybackQueueItem,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val artwork: ArtworkRequest = when {
-        item.episode != null -> ArtworkRequests.episode(item.episode, item.show?.title ?: item.title)
-        item.movie != null -> ArtworkRequests.moviePoster(item.movie)
-        else -> ArtworkRequests.local(item.title)
-    }
-    val statusText = when {
-        item.status?.isWatched == true -> "Watched"
-        (item.status?.positionMs ?: 0L) > 0L ->
-            "In progress · ${formatTime(item.status?.positionMs ?: 0L)}"
-        else -> "Not started"
-    }
-    Column(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) EsperColors.Cyan.copy(alpha = 0.12f) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(8.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ArtworkImage(
-                request = artwork,
-                contentDescription = "${item.title} artwork",
-                modifier = Modifier.size(width = 72.dp, height = 52.dp),
-            )
-            Column(
-                Modifier.weight(1f).padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    item.title,
-                    color = if (selected) EsperColors.Cyan else EsperColors.Text,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                item.subtitle?.let {
-                    Text(it, color = EsperColors.Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                }
-                Text(statusText, color = EsperColors.Muted, style = MaterialTheme.typography.labelSmall)
-            }
-            if (selected) {
-                EsperIcon(EsperGlyph.PLAY, "Now playing", Modifier.size(20.dp), EsperColors.Cyan)
-            } else if (item.status?.isWatched == true) {
-                EsperIcon(EsperGlyph.CHECK, "Watched", Modifier.size(20.dp), EsperColors.Cyan)
-            }
-        }
-        val progress = item.status?.takeIf { !it.isWatched && it.durationMs > 0 }
-            ?.let { (it.positionMs.toFloat() / it.durationMs).coerceIn(0f, 1f) }
-        progress?.let {
-            LinearProgressIndicator(
-                progress = { it },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                color = EsperColors.Cyan,
-                trackColor = EsperColors.SurfaceHigh,
-            )
-        }
-    }
-}
-
-@Composable
-private fun playerSliderColors() = SliderDefaults.colors(
-    thumbColor = EsperColors.Cyan,
-    activeTrackColor = EsperColors.Cyan,
-    inactiveTrackColor = EsperColors.Text.copy(alpha = 0.25f),
-)
 
 private fun subtitleColor(color: String): Color =
     when (color) {
@@ -3149,7 +2826,7 @@ private fun getSubtitleMimeType(context: Context, uri: Uri): String? {
     }
 }
 
-private fun formatTime(timeMs: Long): String {
+internal fun formatTime(timeMs: Long): String {
     val totalSeconds = timeMs.coerceAtLeast(0) / 1_000
     val seconds = totalSeconds % 60
     val minutes = (totalSeconds / 60) % 60

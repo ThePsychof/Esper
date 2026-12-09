@@ -90,8 +90,8 @@ fun SettingsScreen(
         }
         SettingsGroup("Subtitles & audio", "Track controls in player") {
             Text(
-                "Embedded audio and subtitle tracks can be selected from the playback screen. " +
-                    "External subtitle-file discovery is not available yet.",
+                "Audio and subtitle tracks can be chosen in the player. Esper remembers your language choice " +
+                    "and any subtitle file you add. Subtitle files are not found automatically yet.",
                 color = EsperColors.Muted,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -112,7 +112,7 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                "Only completed local movies are submitted, and synchronization never runs automatically. " +
+                "Only the movie and episode viewings you select are submitted, and synchronization never runs automatically. " +
                     "If Android cannot open the authorization callback directly, tap Return to Esper in your browser.",
                 color = EsperColors.Muted,
                 style = MaterialTheme.typography.bodySmall,

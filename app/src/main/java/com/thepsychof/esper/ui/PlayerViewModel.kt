@@ -246,9 +246,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         dismissResume()
     }
 
-    private fun restoreSubtitle(uri: String) {
+    private suspend fun restoreSubtitle(uri: String) {
         val saved = memory.getString("subtitle:$uri", null)?.split('\n') ?: return
-        if (saved.size == 3) addExternalSubtitle(saved[0], saved[1], saved[2])
+        if (saved.size != 3) return
+        val readable = withContext(Dispatchers.IO) {
+            runCatching {
+                getApplication<Application>().contentResolver.openInputStream(Uri.parse(saved[0]))
+                    ?.use { true } ?: false
+            }.getOrDefault(false)
+        }
+        if (readable) {
+            addExternalSubtitle(saved[0], saved[1], saved[2])
+        } else {
+            memory.edit().remove("subtitle:$uri").apply()
+        }
     }
 
     private fun convertToUtf8(file: File) {
@@ -260,7 +271,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             file.writeText(String(bytes, Charsets.UTF_16))
             return
         }
-        if (runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)) }.isSuccess) return
+        if (runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)) }.isSuccess) {
+            if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() &&
+                bytes[2] == 0xBF.toByte()
+            ) {
+                file.writeBytes(bytes.copyOfRange(3, bytes.size))
+            }
+            return
+        }
         // Many high bytes means Persian/Arabic, few means Western European
         val high = bytes.count { (it.toInt() and 0xFF) >= 0xC0 }
         val charset = if (high > bytes.size * 0.15) "windows-1256" else "windows-1252"

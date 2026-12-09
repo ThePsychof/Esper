@@ -27,6 +27,20 @@ class IntegrationSettingsRepository(private val database: EsperDatabase) {
 
     suspend fun secretIsConfigured(key: String): Boolean = !getSecret(key).isNullOrBlank()
 
+    // Short-lived OAuth handshake values. PKCE protects them, so they skip the Keystore.
+    suspend fun setPending(key: String, value: String) {
+        if (value.isBlank()) {
+            database.preferenceDao().delete(key)
+            return
+        }
+        database.preferenceDao().upsert(
+            Preference(key = key, value = value, updatedAt = System.currentTimeMillis()),
+        )
+    }
+
+    suspend fun getPending(key: String): String? =
+        database.preferenceDao().get(key)?.value?.takeIf { it.isNotBlank() }
+
     suspend fun saveTraktTokens(accessToken: String, refreshToken: String, expiresAt: Long) {
         require(accessToken.isNotBlank() && refreshToken.isNotBlank())
         val encrypted = withContext(Dispatchers.IO) {
