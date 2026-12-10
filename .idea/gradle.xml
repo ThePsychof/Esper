@@ -7,11 +7,11 @@
         <compositeConfiguration>
           <compositeBuild compositeDefinitionSource="SCRIPT">
             <builds>
-              <build path="$PROJECT_DIR$/../nextlib" name="nextlib">
+              <build path="$PROJECT_DIR$/nextlib" name="nextlib">
                 <projects>
-                  <project path="$PROJECT_DIR$/../nextlib" />
-                  <project path="$PROJECT_DIR$/../nextlib/media3ext" />
-                  <project path="$PROJECT_DIR$/../nextlib/mediainfo" />
+                  <project path="$PROJECT_DIR$/nextlib" />
+                  <project path="$PROJECT_DIR$/nextlib/media3ext" />
+                  <project path="$PROJECT_DIR$/nextlib/mediainfo" />
                 </projects>
               </build>
             </builds>
@@ -23,9 +23,9 @@
           <set>
             <option value="$PROJECT_DIR$" />
             <option value="$PROJECT_DIR$/app" />
-            <option value="$PROJECT_DIR$/../nextlib" />
-            <option value="$PROJECT_DIR$/../nextlib/media3ext" />
-            <option value="$PROJECT_DIR$/../nextlib/mediainfo" />
+            <option value="$PROJECT_DIR$/nextlib" />
+            <option value="$PROJECT_DIR$/nextlib/media3ext" />
+            <option value="$PROJECT_DIR$/nextlib/mediainfo" />
           </set>
         </option>
       </GradleProjectSettings>
