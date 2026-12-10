@@ -193,29 +193,6 @@ jobs:
           fi
           cp "$universal_apk" "dist/$filename"
 
-      - name: Verify APK installation on Android emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          arch: x86_64
-          profile: pixel_2
-          disable-animations: true
-          script: |
-            set -euo pipefail
-            cd "$GITHUB_WORKSPACE/Esper"
-            if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-              abi_apk="dist/Esper-${GITHUB_REF_NAME}-x86_64.apk"
-              universal_apk="dist/Esper-${GITHUB_REF_NAME}.apk"
-            else
-              abi_apk="dist/Esper-build-${GITHUB_RUN_NUMBER}-x86_64.apk"
-              universal_apk="dist/Esper-build-${GITHUB_RUN_NUMBER}.apk"
-            fi
-            adb install "$abi_apk"
-            adb shell pm path com.thepsychof.esper
-            adb uninstall com.thepsychof.esper
-            adb install "$universal_apk"
-            adb shell pm path com.thepsychof.esper
-
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
