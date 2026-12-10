@@ -13,10 +13,7 @@ import com.thepsychof.esper.data.LibraryRepository
 import com.thepsychof.esper.data.MediaDeletionResult
 import com.thepsychof.esper.data.TmdbCandidate
 import com.thepsychof.esper.data.WatchState
-import com.thepsychof.esper.data.MediaKind
-import com.thepsychof.esper.data.MetadataRepository
 import com.thepsychof.esper.data.NetworkWatchSelection
-import com.thepsychof.esper.data.TmdbCandidate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,7 +21,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
 
 class BrowseViewModel(application: Application) : AndroidViewModel(application) {
     private val database = DatabaseProvider.get(application)
