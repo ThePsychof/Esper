@@ -1,0 +1,66 @@
+# For more information about using CMake with Android Studio, read the
+# documentation: https://d.android.com/studio/projects/add-native-code.html
+
+# Sets the minimum version of CMake required to build the native library.
+
+cmake_minimum_required(VERSION 3.22.1)
+
+# Declares and names the project.
+
+project("media3ext")
+set(CMAKE_CXX_STANDARD 17)
+
+set(ffmpeg_dir ${CMAKE_SOURCE_DIR}/../../../../ffmpeg/output)
+set(ffmpeg_libs ${ffmpeg_dir}/lib/${ANDROID_ABI})
+
+include_directories(${ffmpeg_dir}/include/${ANDROID_ABI})
+
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_INCLUDES "${ffmpeg_dir}/include/${ANDROID_ABI}")
+check_cxx_source_compiles("
+        #include <libavcodec/codec_id.h>
+        static_assert(AV_CODEC_ID_EIA_708 != AV_CODEC_ID_EIA_608);
+        int main() { return 0; }
+        " NEXTLIB_HAS_DISTINCT_EIA_708_CODEC_ID)
+unset(CMAKE_REQUIRED_INCLUDES)
+
+set(
+        # List variable name
+        ffmpeg_libs_names
+        # Values in the list
+        avutil avcodec avformat swresample swscale ass)
+
+foreach (ffmpeg_lib_name ${ffmpeg_libs_names})
+    add_library(
+            ${ffmpeg_lib_name}
+            SHARED
+            IMPORTED)
+    set_target_properties(
+            ${ffmpeg_lib_name}
+            PROPERTIES
+            IMPORTED_LOCATION
+            ${ffmpeg_libs}/lib${ffmpeg_lib_name}.so)
+endforeach ()
+
+add_library(${CMAKE_PROJECT_NAME} SHARED
+        # List C/C++ source files with relative paths to this CMakeLists.txt.
+        ffmain.cpp
+        ffcommon.cpp
+        ffaudio.cpp
+        ffvideo.cpp
+        fftext.cpp
+        ffextractor.cpp)
+
+if (NEXTLIB_HAS_DISTINCT_EIA_708_CODEC_ID)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE NEXTLIB_HAS_DISTINCT_EIA_708_CODEC_ID)
+endif ()
+
+set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size=16384")
+
+target_link_libraries(${CMAKE_PROJECT_NAME}
+        # List libraries link to the target library
+        log
+        android
+        jnigraphics
+        z
+        ${ffmpeg_libs_names})

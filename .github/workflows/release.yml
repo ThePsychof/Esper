@@ -23,14 +23,6 @@ jobs:
         with:
           path: Esper
 
-      - name: Check out NextLib
-        uses: actions/checkout@v4
-        with:
-          repository: ThePsychof/nextlib
-          ref: main
-          path: nextlib
-          persist-credentials: false
-
       - name: Validate and stage prebuilt FFmpeg libraries
         shell: bash
         run: |
@@ -62,8 +54,8 @@ jobs:
             fi
           )
 
-          mkdir -p ../nextlib/ffmpeg/output
-          cp -a "$prebuilt_dir"/. ../nextlib/ffmpeg/output/
+          mkdir -p nextlib/ffmpeg/output
+          cp -a "$prebuilt_dir"/. nextlib/ffmpeg/output/
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -80,8 +72,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ndk_version="$(sed -n 's/^ndk = "\([^"]*\)"/\1/p' ../nextlib/gradle/libs.versions.toml)"
-          cmake_version="$(sed -n 's/^cmake = "\([^"]*\)"/\1/p' ../nextlib/gradle/libs.versions.toml)"
+          ndk_version="$(sed -n 's/^ndk = "\([^"]*\)"/\1/p' nextlib/gradle/libs.versions.toml)"
+          cmake_version="$(sed -n 's/^cmake = "\([^"]*\)"/\1/p' nextlib/gradle/libs.versions.toml)"
           if [[ -z "$ndk_version" || -z "$cmake_version" ]]; then
             echo "::error::Could not read the pinned NDK and CMake versions from NextLib."
             exit 1
