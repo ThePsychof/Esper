@@ -3,9 +3,11 @@ package com.thepsychof.esper.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -39,6 +41,8 @@ internal fun planFolderRemoval(
     )
 }
 
+enum class MediaDeletionResult { DELETED, NOT_FOUND, FAILED }
+
 data class FolderRemovalResult(
     val removed: Boolean,
     val permissionReleaseFailed: Boolean = false,
@@ -49,6 +53,7 @@ class LibraryRepository(
     private val database: EsperDatabase,
 ) {
     val folders: Flow<List<SelectedFolder>> = database.selectedFolderDao().observeAll()
+        .map { list -> list.filterNot { it.treeUri == NETWORK_STREAM_FOLDER_URI } }
     val mediaFiles: Flow<List<MediaFile>> = database.mediaFileDao().observeAvailable()
     private val scanner = SafFolderScanner(context.applicationContext, database)
     private val browser = BrowseRepository(database)
@@ -66,7 +71,9 @@ class LibraryRepository(
 
     suspend fun scanAll(): List<ScanResult> = withContext(Dispatchers.IO) {
         scanMutex.withLock {
-            val results = database.selectedFolderDao().getAll().map { folder ->
+            val results = database.selectedFolderDao().getAll()
+                .filterNot { it.treeUri == NETWORK_STREAM_FOLDER_URI }
+                .map { folder ->
                 scanner.scan(folder.id)
             }
             browser.identifyFromFilename()
@@ -94,6 +101,32 @@ class LibraryRepository(
             val permissionReleaseFailed = releasePersistedPermissionIfUnused(folder.treeUri)
             TmdbArtworkCache.get(context).removeForMediaFiles(plan.mediaFileIds)
             FolderRemovalResult(removed = true, permissionReleaseFailed = permissionReleaseFailed)
+        }
+    }
+
+    suspend fun deleteMediaFile(mediaFileId: Long): MediaDeletionResult = withContext(Dispatchers.IO) {
+        scanMutex.withLock {
+            val file = database.mediaFileDao().findById(mediaFileId)
+                ?: return@withLock MediaDeletionResult.NOT_FOUND
+            val document = DocumentFile.fromSingleUri(context, Uri.parse(file.contentUri))
+            val exists = try {
+                document?.exists() ?: false
+            } catch (_: SecurityException) {
+                true
+            }
+            if (exists && document != null) {
+                val deleted = try {
+                    document.delete()
+                } catch (_: SecurityException) {
+                    false
+                }
+                if (!deleted && document.exists()) return@withLock MediaDeletionResult.FAILED
+            }
+            database.withTransaction {
+                database.mediaFileDao().markUnavailable(mediaFileId)
+                database.playbackStatusDao().deleteForMedia(mediaFileId)
+            }
+            MediaDeletionResult.DELETED
         }
     }
 

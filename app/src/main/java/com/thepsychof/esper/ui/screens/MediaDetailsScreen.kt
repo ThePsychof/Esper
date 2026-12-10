@@ -60,6 +60,7 @@ import com.thepsychof.esper.ui.components.ContentHeading
 import com.thepsychof.esper.ui.components.EmptyCinemaState
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
+import com.thepsychof.esper.ui.components.MediaDeleteRequests
 import com.thepsychof.esper.ui.theme.EsperColors
 
 @Composable
@@ -192,6 +193,18 @@ fun MediaDetailsScreen(
                                 },
                             )
                         }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (show != null) "Delete this episode from phone" else "Delete from phone",
+                                    color = EsperColors.Error,
+                                )
+                            },
+                            onClick = {
+                                menuOpen = false
+                                MediaDeleteRequests.handler(entry.file.id, entry.file.displayName)
+                            },
+                        )
                     }
                 }
                 Column(
@@ -444,6 +457,13 @@ private fun EpisodeDetailRow(
                                     if (watched) WatchState.NONE else WatchState.FINISHED,
                                 )
                             }
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete from phone", color = EsperColors.Error) },
+                        onClick = {
+                            menuOpen = false
+                            MediaDeleteRequests.handler(entry.file.id, entry.file.displayName)
                         },
                     )
                 }

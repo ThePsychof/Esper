@@ -1,15 +1,9 @@
-<!-- Adapted from VLC for Android, application/resources/src/main/res/drawable/ic_player_rotate.xml at b34e21fb6bbbcd6afab04f4388b260b1e943d37d.
-     Copyright 2020 VLC authors and VideoLAN. GPL-2.0-or-later. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="32dp"
-    android:height="32dp"
-    android:viewportWidth="36"
-    android:viewportHeight="36">
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
     <path
-        android:pathData="M15.9844,7.5C15.4732,7.5 14.9621,7.6962 14.5703,8.0879L9.7852,12.8711L8.707,11.793C8.077,11.1634 7.0003,11.6094 7,12.5L7,16C7.0001,16.5523 7.4477,16.9999 8,17L11.5,17C12.3906,16.9996 12.8366,15.923 12.207,15.293L11.1992,14.2852L15.9844,9.502L22.9824,16.5L25.8105,16.5L17.3984,8.0879C17.0067,7.6962 16.4955,7.5 15.9844,7.5zM24.5,19C23.6094,19.0004 23.1634,20.077 23.793,20.707L24.8008,21.7148L20.0156,26.498L13.0176,19.5L10.1895,19.5L18.6016,27.9121C19.385,28.6956 20.6462,28.6956 21.4297,27.9121L26.2148,23.1289L27.293,24.207C27.923,24.8366 28.9996,24.3906 29,23.5L29,20C28.9999,19.4477 28.5523,19.0001 28,19L24.5,19z"
         android:fillColor="#FFFFFFFF"
-        android:strokeColor="#00000000"
-        android:strokeWidth="2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+        android:pathData="M16.48,2.52c3.27,1.55 5.61,4.72 5.97,8.48h1.5C23.44,4.84 18.29,0 12,0l-0.66,0.03 3.81,3.81 1.33,-1.32zM10.23,1.75c-0.59,-0.59 -1.54,-0.59 -2.12,0L1.75,8.11c-0.59,0.59 -0.59,1.54 0,2.12l12.02,12.02c0.59,0.59 1.54,0.59 2.12,0l6.36,-6.36c0.59,-0.59 0.59,-1.54 0,-2.12L10.23,1.75zM14.94,21.12L2.88,9.06l6.36,-6.36 12.06,12.06 -6.36,6.36zM7.52,21.48C4.25,19.94 1.91,16.76 1.55,13L0.05,13C0.56,19.16 5.71,24 12,24l0.66,-0.03 -3.81,-3.81 -1.33,1.32z" />
 </vector>

@@ -59,6 +59,7 @@ import com.thepsychof.esper.ui.components.EmptyCinemaState
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.components.HeroBanner
+import com.thepsychof.esper.ui.components.MediaDeleteRequests
 import com.thepsychof.esper.ui.components.NeonPullToRefreshBox
 import com.thepsychof.esper.ui.components.PosterCard
 import com.thepsychof.esper.ui.components.ArtworkRequest
@@ -150,7 +151,9 @@ private fun HomeCinemaScreen(
 ) {
     val continueViewModel: PlaybackStatusViewModel = viewModel()
     val continueItems by continueViewModel.continueWatching.collectAsStateWithLifecycle()
-    val continueStoryEntry = homeContinueStoryEntry(entries, continueItems)
+    val continueStoryEntry = remember(entries, continueItems) {
+        homeContinueStoryEntry(entries, continueItems)
+    }
     val featured = continueStoryEntry
         ?: entries.firstOrNull { it.movie?.backdropPath != null || it.show?.backdropPath != null }
         ?: entries.firstOrNull()
@@ -272,7 +275,7 @@ private fun HomeCinemaScreen(
         }
         if (movies.isNotEmpty()) {
             item { ContentHeading("Your movies", trailing = "${movies.size} titles") }
-            item { PosterRow(movies, onOpenDetails) }
+            item { MediaRow(movies, onOpenDetails) }
         }
         if (shows.isNotEmpty()) {
             item { ContentHeading("Your TV shows", trailing = "${shows.size} shows") }
@@ -718,27 +721,6 @@ private fun HomeMediaRow(
     }
 }
 
-@Composable
-private fun PosterRow(
-    entries: List<BrowseEntry>,
-    onOpenDetails: (Long) -> Unit,
-) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        items(entries, key = { "poster-row-${it.file.id}" }) { entry ->
-            PosterCard(
-                menu = { dismiss -> EntryActionMenu(entry, onOpenDetails, dismiss) },
-                title = entry.movie?.title ?: entry.show?.title ?: entry.file.displayName.substringBeforeLast('.'),
-                subtitle = entry.movie?.year?.toString() ?: entry.statusLabel(),
-                artwork = entry.posterArtwork(),
-                watched = entry.status?.isWatched == true,
-                progress = entry.status?.takeIf { !it.isWatched && it.positionMs > 0 }?.let {
-                    if (it.durationMs > 0) it.positionMs.toFloat() / it.durationMs else 0.06f
-                },
-                onClick = { onOpenDetails(entry.file.id) },
-            )
-        }
-    }
-}
 
 @Composable
 private fun ErrorBanner(message: String) {
@@ -895,6 +877,15 @@ private fun EntryActionMenu(
                     entry.file.id,
                     if (watched) WatchState.NONE else WatchState.FINISHED,
                 )
+            },
+        )
+    }
+    if (!showLevel) {
+        DropdownMenuItem(
+            text = { Text("Delete from phone", color = EsperColors.Error) },
+            onClick = {
+                dismiss()
+                MediaDeleteRequests.handler(entry.file.id, entry.file.displayName)
             },
         )
     }

@@ -29,6 +29,15 @@ data class PlaybackQueueItem(
     val status: PlaybackStatus? = null,
 )
 
+internal const val NETWORK_STREAM_FOLDER_URI = "esper://network-streams"
+
+data class NetworkWatchSelection(
+    val candidate: TmdbCandidate,
+    val isMovie: Boolean,
+    val seasonNumber: Int = 0,
+    val episodeNumber: Int = 0,
+)
+
 class PlaybackRepository(private val database: EsperDatabase) {
     fun observeContinueWatching(): Flow<List<ContinueWatchingItem>> =
         combine(
@@ -183,6 +192,94 @@ class PlaybackRepository(private val database: EsperDatabase) {
             ?.displayName
             ?.substringBeforeLast('.')
             ?.takeIf(String::isNotBlank)
+    }
+
+    suspend fun recordNetworkWatch(selection: NetworkWatchSelection, watchedAtMs: Long) {
+        val now = System.currentTimeMillis()
+        val watchedAt = watchedAtMs.coerceIn(1L, now)
+        val candidate = selection.candidate
+        database.withTransaction {
+            val folders = database.selectedFolderDao()
+            val folderId = folders.findByTreeUri(NETWORK_STREAM_FOLDER_URI)?.id
+                ?: folders.insert(
+                    SelectedFolder(
+                        treeUri = NETWORK_STREAM_FOLDER_URI,
+                        displayName = "Network streams",
+                        addedAt = now,
+                    ),
+                )
+            val eventId = UUID.randomUUID().toString()
+            val displayName = if (selection.isMovie) {
+                candidate.title
+            } else {
+                "%s S%02dE%02d".format(candidate.title, selection.seasonNumber, selection.episodeNumber)
+            }
+            val mediaFileId = database.mediaFileDao().insert(
+                MediaFile(
+                    folderId = folderId,
+                    contentUri = "esper-stream://$eventId",
+                    displayName = displayName,
+                    mimeType = null,
+                    sizeBytes = 0,
+                    lastModified = watchedAt,
+                    lastSeenScanId = "network-stream",
+                    isAvailable = false,
+                    addedAt = now,
+                    identificationLocked = true,
+                ),
+            )
+            if (selection.isMovie) {
+                database.movieDao().insert(
+                    Movie(
+                        mediaFileId = mediaFileId,
+                        title = candidate.title,
+                        year = candidate.year,
+                        parseConfidence = 1f,
+                        tmdbId = candidate.id,
+                        overview = candidate.overview,
+                        posterPath = candidate.posterPath,
+                        backdropPath = candidate.backdropPath,
+                        releaseDate = candidate.releaseDate,
+                        metadataUpdatedAt = now,
+                    ),
+                )
+            } else {
+                val showId = database.tvShowDao().upsert(
+                    TvShow(
+                        title = candidate.title,
+                        normalizedTitle = "network-stream-tmdb-${candidate.id}",
+                        tmdbId = candidate.id,
+                        overview = candidate.overview,
+                        posterPath = candidate.posterPath,
+                        backdropPath = candidate.backdropPath,
+                        firstAirDate = candidate.releaseDate,
+                        metadataUpdatedAt = now,
+                    ),
+                )
+                val seasonId = database.seasonDao().upsert(
+                    Season(tvShowId = showId, seasonNumber = selection.seasonNumber),
+                )
+                database.episodeDao().insert(
+                    Episode(
+                        tvShowId = showId,
+                        seasonId = seasonId,
+                        mediaFileId = mediaFileId,
+                        episodeNumber = selection.episodeNumber,
+                        parseConfidence = 1f,
+                    ),
+                )
+            }
+            database.watchEventDao().upsert(
+                WatchEvent(
+                    eventId = eventId,
+                    mediaFileId = mediaFileId,
+                    watchedAtUtcMs = watchedAt,
+                    createdAt = now,
+                    source = "network",
+                    episodeNumber = if (selection.isMovie) null else selection.episodeNumber,
+                ),
+            )
+        }
     }
 
     suspend fun mediaFile(mediaFileId: Long): MediaFile? =

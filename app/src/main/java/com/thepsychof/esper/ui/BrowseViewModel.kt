@@ -9,8 +9,15 @@ import com.thepsychof.esper.data.DatabaseProvider
 import com.thepsychof.esper.data.MediaKind
 import com.thepsychof.esper.data.MetadataRepository
 import com.thepsychof.esper.data.FilenameParser
+import com.thepsychof.esper.data.LibraryRepository
+import com.thepsychof.esper.data.MediaDeletionResult
 import com.thepsychof.esper.data.TmdbCandidate
 import com.thepsychof.esper.data.WatchState
+import com.thepsychof.esper.data.MediaKind
+import com.thepsychof.esper.data.MetadataRepository
+import com.thepsychof.esper.data.NetworkWatchSelection
+import com.thepsychof.esper.data.TmdbCandidate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +30,7 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
     private val database = DatabaseProvider.get(application)
     private val repository = BrowseRepository(database)
     private val metadata = MetadataRepository(database)
+    private val library = LibraryRepository(application.applicationContext, database)
     val entries: StateFlow<List<BrowseEntry>> = repository.observeEntries().stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5_000),
@@ -107,6 +115,23 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setFileStatuses(fileIds: Collection<Long>, state: WatchState) =
         viewModelScope.launch { repository.setFileStates(fileIds, state) }
+
+    fun deleteMedia(fileId: Long) = viewModelScope.launch {
+        val text = try {
+            when (library.deleteMediaFile(fileId)) {
+                MediaDeletionResult.DELETED -> "Video deleted from your phone. Watch history was kept."
+                MediaDeletionResult.NOT_FOUND -> "This video is no longer in your library."
+                MediaDeletionResult.FAILED ->
+                    "Esper couldn't delete this file. Remove its folder in Library and add it again, " +
+                        "allowing changes to its files."
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            error.message ?: "Could not delete this video."
+        }
+        android.widget.Toast.makeText(getApplication<Application>(), text, android.widget.Toast.LENGTH_LONG).show()
+    }
 
     fun clearError() { _error.value = null }
 

@@ -1,8 +1,9 @@
 package com.thepsychof.esper.ui
 
-import com.thepsychof.esper.data.UpdateRelease
+import com.thepsychof.esper.data.NoCompatibleUpdateApkException
 import com.thepsychof.esper.data.UpdateDownloadManager
 import com.thepsychof.esper.data.UpdateDownloadSnapshot
+import com.thepsychof.esper.data.UpdateRelease
 import com.thepsychof.esper.data.UpdateRepository
 import com.thepsychof.esper.data.UpdateVersion
 import kotlinx.coroutines.CancellationException
@@ -107,6 +108,7 @@ internal class UpdateController(
                 throw error
             } catch (error: Exception) {
                 onCheckFailure(error)
+                val updateError = error.takeIf { it is NoCompatibleUpdateApkException }?.message
                 val current = _state.value
                 val installed = installedAtCheck?.let { (versionName, versionCode) ->
                     UpdateVersion.installed(versionName, versionCode)?.let { it to versionCode }
@@ -118,7 +120,9 @@ internal class UpdateController(
                     current.stage in setOf(UpdateStage.READY, UpdateStage.DOWNLOAD_FAILED)
                 if (!retainActiveDownload && !retainValidCompletedDownload) {
                     stopObservingDownload()
-                    _state.value = UpdateUiState(stage = UpdateStage.NONE)
+                    _state.value = UpdateUiState(stage = UpdateStage.NONE, error = updateError)
+                } else if (updateError != null) {
+                    _state.update { it.copy(error = updateError) }
                 }
             } finally {
                 checking.set(false)

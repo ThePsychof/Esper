@@ -749,7 +749,7 @@ class MetadataRepository(
     private companion object {
         val tmdbRequestMutex = Mutex()
         var lastTmdbRequestNanos: Long = 0
-        const val minimumRequestIntervalNanos = 250_000_000L
+        const val minimumRequestIntervalNanos = 100_000_000L
     }
 }
 

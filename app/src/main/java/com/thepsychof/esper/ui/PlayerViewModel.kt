@@ -15,7 +15,10 @@ import androidx.media3.common.TrackGroup
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegMediaSourceFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import com.thepsychof.esper.data.DatabaseProvider
 import com.thepsychof.esper.data.PlaybackQueueItem
 import com.thepsychof.esper.data.PlayerSettings
@@ -26,6 +29,14 @@ import com.thepsychof.esper.data.MediaFile
 import com.thepsychof.esper.data.EpisodePlaybackInfo
 import com.thepsychof.esper.data.CombinedEpisodeRules
 import com.thepsychof.esper.data.WatchState
+import com.thepsychof.esper.party.PartyPlayerBridge
+import com.thepsychof.esper.data.FilenameParser
+import com.thepsychof.esper.data.MediaKind
+import com.thepsychof.esper.data.MetadataRepository
+import com.thepsychof.esper.data.NetworkWatchSelection
+import com.thepsychof.esper.data.TmdbCandidate
+import com.thepsychof.esper.data.matchTmdbCandidate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -63,6 +74,16 @@ data class PlayerUiState(
     val isExternalSubtitleActive: Boolean = false,
     val externalSubtitleError: String? = null,
     val resumedFromMs: Long? = null,
+    val unsupportedVideoFormat: String? = null,
+    val networkWatchPrompt: Boolean = false,
+)
+
+data class NetworkWatchHint(
+    val title: String,
+    val isMovie: Boolean,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val candidate: TmdbCandidate? = null,
 )
 
 data class TrackOption(
@@ -81,16 +102,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val cues = _cues.asStateFlow()
     private val playerSettingsRepository = PlayerSettingsRepository(application)
     private val _playerSettings = MutableStateFlow(playerSettingsRepository.read())
+    private val dataSourceFactory = DefaultDataSource.Factory(application.applicationContext)
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private val mediaSourceFactory = FfmpegMediaSourceFactory(dataSourceFactory)
     val playerSettings: StateFlow<PlayerSettings> = _playerSettings.asStateFlow()
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     val player: ExoPlayer = ExoPlayer.Builder(
         application.applicationContext,
-        androidx.media3.exoplayer.DefaultRenderersFactory(application.applicationContext)
+        NextRenderersFactory(application.applicationContext)
             .setExtensionRendererMode(
                 androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
             )
             .setEnableDecoderFallback(true),
     ).build()
+    private val partyBridge = PartyPlayerBridge(player, viewModelScope)
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
     private var mediaFileId: Long? = null
@@ -118,10 +143,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = refresh()
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) =
+            partyBridge.onLocalChange()
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) partyBridge.onLocalChange()
+        }
         override fun onPlaybackStateChanged(playbackState: Int) {
             refresh()
+            if (playbackState == Player.STATE_READY) partyBridge.reapply()
             if (playbackState == Player.STATE_ENDED && !completionRecordedForCurrentMedia) {
                 completionRecordedForCurrentMedia = true
+                if (mediaFileId == null && isNetworkStream(currentUri)) {
+                    networkWatchEndedAtMs = System.currentTimeMillis()
+                    _state.value = _state.value.copy(networkWatchPrompt = true)
+                }
                 val sessionId = playbackSessionId
                 val episodeNumbers = _state.value.episodeInfo?.let {
                     listOf(it.episodeNumber) + it.additionalEpisodeNumbers
@@ -165,7 +204,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun onPlayerError(error: PlaybackException) {
             _state.value = _state.value.copy(
-                error = "This video could not be played by the available device decoders.",
+                error = when (error.errorCode) {
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                        "The stream could not be reached. Check the link and your connection."
+                    else -> "This video could not be played by the available device decoders."
+                },
                 isReady = false,
             )
         }
@@ -223,7 +268,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 mediaTitle = mediaTitle,
                 episodeInfo = episodeInfo,
             )
-            player.setMediaItem(buildMediaItem(uri))
+            setMediaSource(uri)
             applySubtitlePreference()
             player.prepare()
             player.setPlaybackSpeed(_playerSettings.value.defaultSpeed)
@@ -235,6 +280,83 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             refresh()
             restoreSubtitle(uri)
         }
+    }
+
+    private val metadataRepository = MetadataRepository(DatabaseProvider.get(application))
+    private var networkWatchEndedAtMs: Long = 0L
+
+    private fun isNetworkStream(uri: String?): Boolean =
+        uri != null && (uri.startsWith("http://", ignoreCase = true) ||
+            uri.startsWith("https://", ignoreCase = true))
+
+    private fun networkNameCandidates(uri: String): List<String> {
+        val parsed = Uri.parse(uri)
+        val knownExtensions = setOf(
+            "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v",
+            "ts", "m2ts", "mpg", "mpeg", "m3u8", "mpd", "ogv", "3gp",
+        )
+        val generic = setOf(
+            "master", "index", "playlist", "manifest", "video", "stream", "chunklist",
+            "main", "hls", "dash", "media", "file", "download", "watch", "play",
+            "movie", "movies", "series", "tv", "shows", "videos", "content", "vod",
+        )
+        val names = mutableListOf<String>()
+        listOf("filename", "file", "name", "title").forEach { key ->
+            parsed.getQueryParameter(key)?.takeIf(String::isNotBlank)?.let(names::add)
+        }
+        parsed.pathSegments.asReversed().take(4).forEach { names += it }
+        return names.mapNotNull { raw ->
+            val name = raw.trim()
+            val extension = name.substringAfterLast('.', "").lowercase()
+            val known = extension in knownExtensions
+            val base = if (known) name.substringBeforeLast('.') else name
+            when {
+                base.length < 3 || base.lowercase() in generic -> null
+                known -> name
+                else -> "$name.mp4"
+            }
+        }
+    }
+
+    suspend fun guessNetworkWatch(): NetworkWatchHint? {
+        val uri = currentUri ?: return null
+        val parsed = networkNameCandidates(uri)
+            .map { FilenameParser.parse(it) }
+            .firstOrNull { it.kind != MediaKind.UNKNOWN && !it.title.isNullOrBlank() }
+            ?: return null
+        val title = parsed.title.orEmpty()
+        val isMovie = parsed.kind == MediaKind.MOVIE
+        val hint = NetworkWatchHint(
+            title = title,
+            isMovie = isMovie,
+            seasonNumber = parsed.season.takeUnless { isMovie },
+            episodeNumber = parsed.episode.takeUnless { isMovie },
+        )
+        return try {
+            val candidates = metadataRepository.search(title, parsed.year, parsed.kind)
+            hint.copy(candidate = matchTmdbCandidate(title, parsed.year, candidates).candidate)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            hint
+        }
+    }
+
+    suspend fun searchNetworkTitle(query: String, movie: Boolean): List<TmdbCandidate> =
+        metadataRepository.search(query, null, if (movie) MediaKind.MOVIE else MediaKind.TV_EPISODE)
+
+    suspend fun recordNetworkWatch(selection: NetworkWatchSelection): Boolean =
+        try {
+            repository.recordNetworkWatch(selection, networkWatchEndedAtMs)
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            false
+        }
+
+    fun dismissNetworkWatchPrompt() {
+        _state.value = _state.value.copy(networkWatchPrompt = false)
     }
 
     fun dismissResume() {
@@ -286,6 +408,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun togglePlayback() {
+        if (partyBridge.isGuest()) return
         if (player.playbackState == Player.STATE_ENDED) {
             completionRecordedForCurrentMedia = false
             playbackSessionId = java.util.UUID.randomUUID().toString()
@@ -302,7 +425,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             ?: _state.value.positionMs.coerceAtLeast(0)
         val shouldResume = player.playWhenReady
         _state.value = _state.value.copy(error = null, isReady = false)
-        player.setMediaItem(buildMediaItem(uri), position)
+        setMediaSource(uri, position)
         player.prepare()
         player.playWhenReady = shouldResume || position == 0L
     }
@@ -310,6 +433,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 
     fun seekTo(positionMs: Long) {
+        if (partyBridge.isGuest()) return
         val duration = player.duration.takeIf { it != C.TIME_UNSET }?.coerceAtLeast(0)
         val target = positionMs.coerceAtLeast(0).let { requested ->
             duration?.let(requested::coerceAtMost) ?: requested
@@ -323,6 +447,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun previewSeek(positionMs: Long) {
+        if (partyBridge.isGuest()) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastPreviewAt < 100) return
         lastPreviewAt = now
@@ -330,7 +455,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         player.seekTo(positionMs.coerceAtMost((player.duration - 1_000).coerceAtLeast(0)))
     }
 
-    fun setPlaybackSpeed(speed: Float) = player.setPlaybackSpeed(speed.coerceIn(0.25f, 2f))
+    fun setPlaybackSpeed(speed: Float) {
+        if (partyBridge.isGuest()) return
+        player.setPlaybackSpeed(speed.coerceIn(0.25f, 2f))
+    }
 
     fun addExternalSubtitle(uri: String, mimeType: String, label: String) {
         val subtitleUri = Uri.parse(uri)
@@ -615,7 +743,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun refreshTrackState() {
         val selectedSubtitle = tracks(C.TRACK_TYPE_TEXT).firstOrNull(::isTrackSelected)
+        val videoGroups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+        val unsupportedVideo = videoGroups.isNotEmpty() && videoGroups.none { group ->
+            (0 until group.length).any { group.isTrackSupported(it) }
+        }
         _state.value = _state.value.copy(
+            unsupportedVideoFormat = if (unsupportedVideo) {
+                videoGroups.first().getTrackFormat(0).sampleMimeType ?: "unknown"
+            } else {
+                null
+            },
             trackRevision = _state.value.trackRevision + 1,
             externalSubtitleDelaySupported =
                 selectedExternalSubtitle?.supportsDelay == true || selectedSubtitle?.supportsDelay == true,
@@ -638,10 +775,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
             .build()
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun setMediaSource(uri: String, startPositionMs: Long? = null) {
+        val source = mediaSourceFactory.createMediaSource(buildMediaItem(uri))
+        if (startPositionMs == null) {
+            player.setMediaSource(source)
+        } else {
+            player.setMediaSource(source, startPositionMs)
+        }
+    }
+
     private fun replaceCurrentMediaItem(uri: String) {
         val position = player.currentPosition.coerceAtLeast(0)
         val shouldResume = player.playWhenReady
-        player.setMediaItem(buildMediaItem(uri), position)
+        setMediaSource(uri, position)
         applySubtitlePreference()
         player.prepare()
         player.playWhenReady = shouldResume
@@ -722,6 +869,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         persistenceJob?.cancel()
         externalSubtitleUpdateJob?.cancel()
+        partyBridge.stop()
         player.removeListener(listener)
         player.release()
         synchronized(subtitleCacheFiles) {

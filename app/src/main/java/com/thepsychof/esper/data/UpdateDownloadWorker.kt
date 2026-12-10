@@ -76,7 +76,14 @@ internal class WorkManagerUpdateDownloadManager(context: Context) : UpdateDownlo
         workManager.enqueueUniqueWork(workName(release), ExistingWorkPolicy.REPLACE, request)
     }
 
-    private fun workName(release: UpdateRelease) = "esper_update_download_${release.version}"
+    private fun workName(release: UpdateRelease): String {
+        val universalApkName = "Esper-v${release.version}.apk"
+        return if (release.assetName == universalApkName) {
+            "esper_update_download_${release.version}"
+        } else {
+            "esper_update_download_${release.version}_${release.assetName}"
+        }
+    }
 }
 
 internal class UpdateDownloadWorker(

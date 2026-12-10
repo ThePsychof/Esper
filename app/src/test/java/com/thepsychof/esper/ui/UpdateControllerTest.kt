@@ -1,5 +1,6 @@
 package com.thepsychof.esper.ui
 
+import com.thepsychof.esper.data.NoCompatibleUpdateApkException
 import com.thepsychof.esper.data.UpdateDownloadManager
 import com.thepsychof.esper.data.UpdateDownloadSnapshot
 import com.thepsychof.esper.data.UpdateRelease
@@ -109,6 +110,34 @@ class UpdateControllerTest {
 
             controller.checkForUpdates()
             withTimeout(2_000) { controller.state.first { it.stage == UpdateStage.NONE } }
+        } finally {
+            scope.cancel()
+            repository.downloadedFile.delete()
+        }
+    }
+
+    @Test
+    fun noCompatibleApkErrorIsExposedToTheExistingUpdateSnackbar(): Unit = runBlocking {
+        val repository = FakeUpdateRepository().apply {
+            nextCheckError = NoCompatibleUpdateApkException(
+                "This release does not provide an APK compatible with this device's supported ABIs.",
+            )
+        }
+        val downloads = FakeUpdateDownloadManager()
+        val scope = testScope()
+        try {
+            val controller = controller(scope, repository, downloads)
+
+            controller.checkForUpdates()
+
+            val state = withTimeout(2_000) {
+                controller.state.first { it.error != null }
+            }
+            assertEquals(UpdateStage.NONE, state.stage)
+            assertEquals(
+                "This release does not provide an APK compatible with this device's supported ABIs.",
+                state.error,
+            )
         } finally {
             scope.cancel()
             repository.downloadedFile.delete()
@@ -234,6 +263,7 @@ class UpdateControllerTest {
         var completedFile: File? = null
         var partialProgress = 0
         var failNextCheck = false
+        var nextCheckError: Exception? = null
 
         override fun cachedUpdate(installedVersionName: String, installedVersionCode: Int): UpdateRelease? = null
 
@@ -241,6 +271,10 @@ class UpdateControllerTest {
             installedVersionName: String,
             installedVersionCode: Int,
         ): UpdateRelease? {
+            nextCheckError?.let {
+                nextCheckError = null
+                throw it
+            }
             if (failNextCheck) {
                 failNextCheck = false
                 throw IOException("Network unavailable.")

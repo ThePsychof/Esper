@@ -70,6 +70,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -137,6 +140,10 @@ import com.thepsychof.esper.data.PlaybackQueueItem
 import com.thepsychof.esper.data.PlayerSettings
 import com.thepsychof.esper.data.PlaybackStatus
 import com.thepsychof.esper.data.WatchState
+import com.thepsychof.esper.data.NetworkWatchSelection
+import com.thepsychof.esper.party.PartySession
+import com.thepsychof.esper.data.TmdbCandidate
+import com.thepsychof.esper.ui.NetworkWatchHint
 import com.thepsychof.esper.data.episodeIdentifier
 import com.thepsychof.esper.data.seasonEpisodeIdentifier
 import com.thepsychof.esper.ui.components.ArtworkImage
@@ -366,7 +373,7 @@ private fun currentPlaybackBrightness(activity: Activity?): Float {
 }
 
 @Composable
-private fun ApplyPlayerDialogSystemBars(fullscreen: Boolean, activity: Activity?) {
+internal fun ApplyPlayerDialogSystemBars(fullscreen: Boolean, activity: Activity?) {
     val view = LocalView.current
     DisposableEffect(view, fullscreen, activity) {
         val dialogWindow = (view.parent as? DialogWindowProvider)?.window
@@ -527,6 +534,8 @@ fun PlayerScreen(
     var showPlayerSettingsDialog by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
+    var showPartyDialog by remember { mutableStateOf(false) }
+    val partyState by PartySession.state.collectAsStateWithLifecycle()
     var externalSubtitleError by remember { mutableStateOf<String?>(null) }
     var interactionRevision by remember { mutableIntStateOf(0) }
     var lockIndicatorRevision by remember { mutableIntStateOf(0) }
@@ -1373,6 +1382,8 @@ fun PlayerScreen(
                     }
                     markInteraction()
                 },
+                partyActive = partyState.role != PartySession.Role.NONE,
+                onOpenParty = { showPartyDialog = true },
                 onScreenshot = {
                     markInteraction()
                     requestScreenshot()
@@ -1464,11 +1475,52 @@ fun PlayerScreen(
             settings = playerSettings,
         )
 
+        PartyToastOverlay()
+
         gestureFeedback?.let { feedback ->
             PlayerGestureOverlay(
                 feedback = feedback,
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+
+        state.unsupportedVideoFormat?.takeIf { !inPip }?.let { format ->
+            Surface(
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                color = Color.Black.copy(alpha = 0.8f),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Column(
+                    Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "This phone can't show this video",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        "Format: $format. The sound still plays.",
+                        color = EsperColors.Muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent.createChooser(
+                                        android.content.Intent(android.content.Intent.ACTION_VIEW)
+                                            .setDataAndType(Uri.parse(activeUri), "video/*")
+                                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                                        "Open with",
+                                    ),
+                                )
+                            }
+                        },
+                    ) { Text("Open in another player", color = EsperColors.Cyan) }
+                }
+            }
         }
 
         state.resumedFromMs?.takeIf { !inPip }?.let { resumedAt ->
@@ -1647,36 +1699,6 @@ fun PlayerScreen(
         )
     }
 
-    if (showFitDialog) {
-        AlertDialog(
-            onDismissRequest = { showFitDialog = false },
-            title = {
-                ApplyPlayerDialogSystemBars(true, activity)
-                Text("Screen fit")
-            },
-            containerColor = EsperColors.Surface,
-            titleContentColor = EsperColors.Text,
-            textContentColor = EsperColors.Text,
-            text = {
-                Column {
-                    ScreenFitMode.entries.forEach { mode ->
-                        TrackChoice(
-                            label = mode.label,
-                            selected = screenFitMode == mode,
-                            onClick = {
-                                screenFitMode = mode
-                                viewModel.updatePlayerSettings { it.copy(defaultFitMode = mode.key) }
-                                showFitDialog = false
-                            },
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showFitDialog = false }) { Text("Done") }
-            },
-        )
-    }
 
     if (showVideoAdjustmentDialog) {
         AlertDialog(
@@ -1925,6 +1947,19 @@ fun PlayerScreen(
         }
     }
 
+    if (showPartyDialog) {
+        PartyChatDialog(activity = activity, onDismiss = { showPartyDialog = false })
+    }
+
+    if (state.networkWatchPrompt && !inPip) {
+        NetworkWatchDialog(
+            viewModel = viewModel,
+            suggestedTitle = activeTitle,
+            activity = activity,
+            onDismiss = viewModel::dismissNetworkWatchPrompt,
+        )
+    }
+
     if (showInfoDialog) {
         val info = remember(state.trackRevision, state.playbackSpeed, state.positionMs, state.durationMs) {
             viewModel.playbackInformation()
@@ -1956,6 +1991,246 @@ fun PlayerScreen(
         )
     }
 
+}
+
+@Composable
+private fun NetworkWatchDialog(
+    viewModel: PlayerViewModel,
+    suggestedTitle: String,
+    activity: Activity?,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var isMovie by rememberSaveable { mutableStateOf(true) }
+    var query by rememberSaveable {
+        mutableStateOf(suggestedTitle.substringBeforeLast('.').replace('.', ' ').replace('_', ' ').trim())
+    }
+    var seasonText by rememberSaveable { mutableStateOf("1") }
+    var episodeText by rememberSaveable { mutableStateOf("1") }
+    var results by remember { mutableStateOf<List<TmdbCandidate>>(emptyList()) }
+    var selected by remember { mutableStateOf<TmdbCandidate?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var confirmHint by remember { mutableStateOf<NetworkWatchHint?>(null) }
+    var checking by remember { mutableStateOf(true) }
+
+    fun search() {
+        val text = query.trim()
+        if (text.isEmpty() || loading) return
+        loading = true
+        error = null
+        selected = null
+        scope.launch {
+            try {
+                results = viewModel.searchNetworkTitle(text, isMovie)
+                if (results.isEmpty()) error = "No matches found. Try a different title."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                results = emptyList()
+                error = failure.message ?: "The search failed."
+            } finally {
+                loading = false
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        val hint = viewModel.guessNetworkWatch()
+        if (hint != null) {
+            isMovie = hint.isMovie
+            query = hint.title
+            hint.seasonNumber?.let { seasonText = it.toString() }
+            hint.episodeNumber?.let { episodeText = it.toString() }
+        }
+        checking = false
+        if (hint?.candidate != null) confirmHint = hint else search()
+    }
+
+    val seasonNumber = seasonText.toIntOrNull()?.takeIf { it >= 0 }
+    val episodeNumber = episodeText.toIntOrNull()?.takeIf { it > 0 }
+    val pendingHint = confirmHint
+    val pendingMatch = pendingHint?.candidate
+    if (pendingHint != null && pendingMatch != null) {
+        AlertDialog(
+            onDismissRequest = { if (!saving) onDismiss() },
+            title = {
+                ApplyPlayerDialogSystemBars(true, activity)
+                Text("Did you watch this?")
+            },
+            containerColor = EsperColors.Surface,
+            titleContentColor = EsperColors.Text,
+            textContentColor = EsperColors.Text,
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        pendingMatch.year?.let { "${pendingMatch.title} ($it)" } ?: pendingMatch.title,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    if (!pendingHint.isMovie) {
+                        Text(
+                            "Season ${pendingHint.seasonNumber ?: 0} · Episode ${pendingHint.episodeNumber ?: 0}",
+                            color = EsperColors.Muted,
+                        )
+                    }
+                    pendingMatch.overview?.take(160)?.let {
+                        Text(it, color = EsperColors.Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    error?.let {
+                        Text(it, color = EsperColors.Error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(
+                        "Yes adds it to your history and the Trakt sync page.",
+                        color = EsperColors.Muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !saving,
+                    onClick = {
+                        scope.launch {
+                            saving = true
+                            val saved = viewModel.recordNetworkWatch(
+                                NetworkWatchSelection(
+                                    candidate = pendingMatch,
+                                    isMovie = pendingHint.isMovie,
+                                    seasonNumber = pendingHint.seasonNumber ?: 0,
+                                    episodeNumber = pendingHint.episodeNumber ?: 0,
+                                ),
+                            )
+                            saving = false
+                            if (saved) onDismiss() else error = "Could not save this watch."
+                        }
+                    },
+                ) { Text(if (saving) "Saving…" else "Yes, add to history") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        enabled = !saving,
+                        onClick = {
+                            confirmHint = null
+                            search()
+                        },
+                    ) { Text("Search instead") }
+                    TextButton(enabled = !saving, onClick = onDismiss) { Text("Skip") }
+                }
+            },
+        )
+        return
+    }
+    if (checking) return
+    val canSave = selected != null && !saving &&
+        (isMovie || (seasonNumber != null && episodeNumber != null))
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = {
+            ApplyPlayerDialogSystemBars(true, activity)
+            Text("What did you watch?")
+        },
+        containerColor = EsperColors.Surface,
+        titleContentColor = EsperColors.Text,
+        textContentColor = EsperColors.Text,
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "It will be added to your history and appear on the Trakt sync page.",
+                    color = EsperColors.Muted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                SettingsChoiceRow(
+                    title = "Type",
+                    options = listOf("movie" to "Movie", "tv" to "TV show"),
+                    selected = if (isMovie) "movie" else "tv",
+                    onSelect = { type ->
+                        isMovie = type == "movie"
+                        results = emptyList()
+                        selected = null
+                        error = null
+                    },
+                )
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    label = { Text("Title") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = { search() }, enabled = !loading) {
+                    Text(if (loading) "Searching…" else "Search")
+                }
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = EsperColors.Cyan,
+                        strokeWidth = 2.dp,
+                    )
+                }
+                error?.let {
+                    Text(it, color = EsperColors.Error, style = MaterialTheme.typography.bodySmall)
+                }
+                results.take(6).forEach { candidate ->
+                    TrackChoice(
+                        label = candidate.year?.let { "${candidate.title} ($it)" } ?: candidate.title,
+                        selected = selected?.id == candidate.id,
+                        onClick = { selected = candidate },
+                        details = candidate.overview?.take(90),
+                    )
+                }
+                if (!isMovie && selected != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = seasonText,
+                            onValueChange = { seasonText = it.filter(Char::isDigit).take(3) },
+                            singleLine = true,
+                            label = { Text("Season") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = episodeText,
+                            onValueChange = { episodeText = it.filter(Char::isDigit).take(4) },
+                            singleLine = true,
+                            label = { Text("Episode") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSave,
+                onClick = {
+                    selected?.let { candidate ->
+                        scope.launch {
+                            saving = true
+                            val saved = viewModel.recordNetworkWatch(
+                                NetworkWatchSelection(
+                                    candidate = candidate,
+                                    isMovie = isMovie,
+                                    seasonNumber = seasonNumber ?: 0,
+                                    episodeNumber = episodeNumber ?: 0,
+                                ),
+                            )
+                            saving = false
+                            if (saved) onDismiss() else error = "Could not save this watch."
+                        }
+                    }
+                },
+            ) { Text(if (saving) "Saving…" else "Add to history") }
+        },
+        dismissButton = {
+            TextButton(enabled = !saving, onClick = onDismiss) { Text("Skip") }
+        },
+    )
 }
 
 @Composable
@@ -2232,6 +2507,8 @@ private fun PlayerControlsOverlay(
     rotationLocked: Boolean,
     onRotateLock: () -> Unit,
     onScreenshot: () -> Unit,
+    partyActive: Boolean,
+    onOpenParty: () -> Unit,
 ) {
     val remaining = (duration - statePosition).coerceAtLeast(0)
     val currentQueueIndex = playbackQueue.indexOfFirst { it.mediaFile.id == currentMediaFileId }
@@ -2455,6 +2732,12 @@ private fun PlayerControlsOverlay(
                         text = { Text("Player settings") },
                         onClick = { onMoreDismiss(); onOpenSettings(); onMoreInteraction() },
                     )
+                    if (partyActive) {
+                        DropdownMenuItem(
+                            text = { Text("Watch party chat") },
+                            onClick = { onMoreDismiss(); onOpenParty(); onMoreInteraction() },
+                        )
+                    }
                     if (hasLibraryItem) {
                         DropdownMenuItem(
                             text = {
@@ -2522,7 +2805,7 @@ private fun MxRoundButton(
 }
 
 @Composable
-private fun PlayerAssetButton(
+internal fun PlayerAssetButton(
     icon: Int,
     label: String,
     onClick: () -> Unit,
@@ -2557,7 +2840,7 @@ private fun PlayerAssetButton(
 }
 
 @Composable
-private fun PlayerGlyphButton(glyph: EsperGlyph, label: String, onClick: () -> Unit) {
+internal fun PlayerGlyphButton(glyph: EsperGlyph, label: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(48.dp)

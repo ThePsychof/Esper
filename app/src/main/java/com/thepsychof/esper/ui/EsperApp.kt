@@ -27,8 +27,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import com.thepsychof.esper.ui.components.MediaDeleteRequests
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +78,7 @@ import com.thepsychof.esper.ui.screens.MediaDetailsScreen
 import com.thepsychof.esper.ui.screens.PlayerScreen
 import com.thepsychof.esper.ui.screens.SettingsScreen
 import com.thepsychof.esper.ui.screens.SyncScreen
+import com.thepsychof.esper.ui.screens.WatchPartyScreen
 
 private data class AppDestination(val route: String, val label: String, val icon: EsperGlyph)
 
@@ -100,6 +108,36 @@ fun EsperApp(
         currentDestination?.route?.startsWith("details") == true
     var playerFullscreen by remember { mutableStateOf(false) }
     var pendingTraktCallback by remember { mutableStateOf<Uri?>(null) }
+    var pendingDelete by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    val browseViewModel: BrowseViewModel = viewModel()
+    DisposableEffect(Unit) {
+        MediaDeleteRequests.handler = { fileId, name -> pendingDelete = fileId to name }
+        onDispose { MediaDeleteRequests.handler = { _, _ -> } }
+    }
+    pendingDelete?.let { (fileId, name) ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete this video from your phone?") },
+            text = {
+                Text(
+                    "\"$name\" will be permanently deleted from storage. " +
+                        "Your watch history stays, and it can still be synced to Trakt.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        browseViewModel.deleteMedia(fileId)
+                        if (backStackEntry.value?.arguments?.getLong("mediaFileId") == fileId) {
+                            navController.popBackStack()
+                        }
+                    },
+                ) { Text("Delete", color = EsperColors.Error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } },
+        )
+    }
 
     LaunchedEffect(refreshState.error, refreshState.message, isImmersive) {
         if (refreshState.error == null && refreshState.message == null) {
@@ -155,6 +193,51 @@ fun EsperApp(
         appRefreshViewModel.consumeMessage()
         navController.navigate(playerRoute(uri, title, mediaFileId) { Uri.encode(it) })
     }
+    var showNetworkDialog by remember { mutableStateOf(false) }
+    var networkUrl by remember { mutableStateOf("") }
+    if (showNetworkDialog) {
+        val trimmedUrl = networkUrl.trim()
+        val streamUrl = when {
+            trimmedUrl.isEmpty() -> null
+            trimmedUrl.startsWith("http://", ignoreCase = true) ||
+                trimmedUrl.startsWith("https://", ignoreCase = true) -> trimmedUrl
+            "://" in trimmedUrl -> null
+            else -> "https://$trimmedUrl"
+        }?.takeIf { !Uri.parse(it).host.isNullOrBlank() }
+        AlertDialog(
+            onDismissRequest = { showNetworkDialog = false },
+            title = { Text("Network stream") },
+            text = {
+                OutlinedTextField(
+                    value = networkUrl,
+                    onValueChange = { networkUrl = it },
+                    singleLine = true,
+                    label = { Text("Media link") },
+                    placeholder = { Text("https://example.com/video.mp4") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = streamUrl != null,
+                    onClick = {
+                        streamUrl?.let { url ->
+                            showNetworkDialog = false
+                            networkUrl = ""
+                            val parsed = Uri.parse(url)
+                            openPlayer(
+                                url,
+                                parsed.lastPathSegment?.takeIf(String::isNotBlank)
+                                    ?: parsed.host
+                                    ?: "Network stream",
+                            )
+                        }
+                    },
+                ) { Text("Play") }
+            },
+            dismissButton = { TextButton(onClick = { showNetworkDialog = false }) { Text("Cancel") } },
+        )
+    }
     fun openDetails(mediaFileId: Long) {
         navController.navigate("details/$mediaFileId")
     }
@@ -179,6 +262,8 @@ fun EsperApp(
                     onOpenSync = {
                         openRootDestination("sync")
                     },
+                    onOpenNetworkStream = { showNetworkDialog = true },
+                    onOpenParty = { openRootDestination("party") },
                     isRefreshing = refreshState.running,
                     refreshStage = refreshState.stage,
                     updateState = updateState,
@@ -267,6 +352,24 @@ fun EsperApp(
                     onOpenDetails = ::openDetails,
                 )
             }
+            composable("party") {
+                val context = LocalContext.current
+                val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) {
+                        val title = runCatching {
+                            context.contentResolver.query(
+                                uri,
+                                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                                null,
+                                null,
+                                null,
+                            )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                        }.getOrNull() ?: uri.lastPathSegment ?: "Video"
+                        openPlayer(uri.toString(), title)
+                    }
+                }
+                WatchPartyScreen(onChooseVideo = { picker.launch(arrayOf("video/*")) })
+            }
             composable("unknown") {
                 MediaBrowseScreen(
                     BrowseSection.UNKNOWN,
@@ -332,6 +435,8 @@ private fun MainTopBar(
     onOpenSettings: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenSync: () -> Unit,
+    onOpenNetworkStream: () -> Unit,
+    onOpenParty: () -> Unit,
     isRefreshing: Boolean,
     refreshStage: String?,
     updateState: UpdateUiState,
@@ -443,6 +548,26 @@ private fun MainTopBar(
                             onClick = {
                                 expanded = false
                                 onOpenSync()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Network stream") },
+                            leadingIcon = {
+                                EsperIcon(EsperGlyph.TV, null, Modifier.size(20.dp), EsperColors.Cyan)
+                            },
+                            onClick = {
+                                expanded = false
+                                onOpenNetworkStream()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Watch party") },
+                            leadingIcon = {
+                                EsperIcon(EsperGlyph.MOVIE, null, Modifier.size(20.dp), EsperColors.Violet)
+                            },
+                            onClick = {
+                                expanded = false
+                                onOpenParty()
                             },
                         )
                     }

@@ -16,3 +16,10 @@ dependencyResolutionManagement {
 
 rootProject.name = "Esper"
 include(":app")
+
+includeBuild("../nextlib") {
+    dependencySubstitution {
+        substitute(module("io.github.anilbeesetti:nextlib-media3ext"))
+            .using(project(":media3ext"))
+    }
+}

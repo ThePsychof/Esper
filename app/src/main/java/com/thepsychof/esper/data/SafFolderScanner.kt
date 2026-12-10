@@ -3,6 +3,7 @@ package com.thepsychof.esper.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import androidx.room.withTransaction
 import java.util.UUID
@@ -15,6 +16,14 @@ class SafFolderScanner(
         val sizeBytes: Long,
         val lastModified: Long,
         val mimeType: String,
+    )
+
+    private data class ScannedDocument(
+        val uri: Uri,
+        val name: String,
+        val mimeType: String?,
+        val sizeBytes: Long,
+        val lastModified: Long,
     )
 
     private val resolver = context.contentResolver
@@ -54,45 +63,39 @@ class SafFolderScanner(
     suspend fun scan(folderId: Long): ScanResult {
         val folder = database.selectedFolderDao().findById(folderId)
             ?: throw IllegalArgumentException("Selected folder does not exist")
-        val root = DocumentFile.fromTreeUri(context, Uri.parse(folder.treeUri))
+        val treeUri = Uri.parse(folder.treeUri)
+        val root = DocumentFile.fromTreeUri(context, treeUri)
             ?: throw IllegalStateException("Folder permission is no longer available")
         check(root.isDirectory) { "Selected SAF URI is not a directory" }
 
         val existingByUri = database.mediaFileDao().getForFolder(folderId).associateBy { it.contentUri }
         val scanId = UUID.randomUUID().toString()
         val scannedAt = System.currentTimeMillis()
-        val scannedDocuments = mutableListOf<DocumentFile>()
-        walk(root) { document ->
-            if (document.isFile && isSupportedMedia(document.name)) scannedDocuments += document
-        }
+        val scannedDocuments = listMedia(treeUri)
         val scannedUris = scannedDocuments.mapTo(hashSetOf()) { it.uri.toString() }
         val oldFilesBySignature = existingByUri.values
             .filter { it.isAvailable && it.contentUri !in scannedUris && !stillExists(it.contentUri) }
             .mapNotNull { mediaFile -> fileSignature(mediaFile)?.let { it to mediaFile } }
             .groupBy({ it.first }, { it.second })
             .filterValues { it.size == 1 }
-        val scannedSignatureCounts = scannedDocuments.mapNotNull(::fileSignature)
+        val scannedSignatureCounts = scannedDocuments
+            .mapNotNull { fileSignature(it.sizeBytes, it.lastModified, it.mimeType) }
             .groupingBy { it }
             .eachCount()
-        val discovered = mutableListOf<MediaFile>()
-        scannedDocuments.forEach { document ->
+        val discovered = scannedDocuments.map { document ->
             val uri = document.uri.toString()
-            val mimeType = resolver.getType(document.uri)
-            val sizeBytes = document.length()
-            val lastModified = document.lastModified()
-            val signature = fileSignature(sizeBytes, lastModified, mimeType)
+            val signature = fileSignature(document.sizeBytes, document.lastModified, document.mimeType)
             val old = existingByUri[uri] ?: signature
                 ?.takeIf { scannedSignatureCounts[it] == 1 }
                 ?.let { oldFilesBySignature[it]?.singleOrNull() }
-            val displayName = document.name ?: old?.displayName ?: uri.substringAfterLast('/')
-            discovered += MediaFile(
+            MediaFile(
                 id = old?.id ?: 0,
                 folderId = folderId,
                 contentUri = uri,
-                displayName = displayName,
-                mimeType = mimeType,
-                sizeBytes = sizeBytes,
-                lastModified = lastModified,
+                displayName = document.name,
+                mimeType = document.mimeType,
+                sizeBytes = document.sizeBytes,
+                lastModified = document.lastModified,
                 lastSeenScanId = scanId,
                 isAvailable = true,
                 addedAt = old?.addedAt ?: scannedAt,
@@ -119,11 +122,43 @@ class SafFolderScanner(
         return result
     }
 
-    private fun walk(directory: DocumentFile, onDocument: (DocumentFile) -> Unit) {
-        for (child in directory.listFiles()) {
-            onDocument(child)
-            if (child.isDirectory) walk(child, onDocument)
+    /** One query per directory instead of several per file. */
+    private fun listMedia(treeUri: Uri): List<ScannedDocument> {
+        val found = mutableListOf<ScannedDocument>()
+        val pending = ArrayDeque<String>()
+        pending.add(DocumentsContract.getTreeDocumentId(treeUri))
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
+        while (pending.isNotEmpty()) {
+            val parentId = pending.removeFirst()
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+            val cursor = resolver.query(childrenUri, projection, null, null, null)
+                ?: throw IllegalStateException("Could not read the folder. Its access may have been revoked.")
+            cursor.use {
+                while (it.moveToNext()) {
+                    val documentId = it.getString(0) ?: continue
+                    val name = it.getString(1) ?: continue
+                    val mimeType = it.getString(2)
+                    if (mimeType == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        pending.add(documentId)
+                    } else if (isSupportedMedia(name)) {
+                        found += ScannedDocument(
+                            uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId),
+                            name = name,
+                            mimeType = mimeType,
+                            sizeBytes = if (it.isNull(3)) 0L else it.getLong(3),
+                            lastModified = if (it.isNull(4)) 0L else it.getLong(4),
+                        )
+                    }
+                }
+            }
         }
+        return found
     }
 
     private fun stillExists(contentUri: String): Boolean {
@@ -133,9 +168,6 @@ class SafFolderScanner(
             true
         }
     }
-
-    private fun fileSignature(document: DocumentFile): FileSignature? =
-        fileSignature(document.length(), document.lastModified(), resolver.getType(document.uri))
 
     private fun fileSignature(mediaFile: MediaFile): FileSignature? =
         fileSignature(mediaFile.sizeBytes, mediaFile.lastModified, mediaFile.mimeType)
@@ -147,7 +179,10 @@ class SafFolderScanner(
 
     private fun isSupportedMedia(name: String?): Boolean {
         val extension = name?.substringAfterLast('.', "")?.lowercase() ?: return false
-        return extension in setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "mpg", "mpeg", "ts")
+        return extension in setOf(
+            "mp4", "mkv", "webm", "avi", "mov", "m4v", "mpg", "mpeg", "ts",
+            "m2ts", "mts", "vob", "wmv", "flv", "3gp", "ogv", "divx", "rmvb", "asf",
+        )
     }
 }
 

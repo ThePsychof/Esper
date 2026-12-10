@@ -26,6 +26,9 @@ internal data class UpdateRelease(
     val sha256: String,
     val sizeBytes: Long,
 ) {
+    val assetName: String
+        get() = URL(downloadUrl).path.substringAfterLast('/')
+
     fun toJson(): String = JSONObject()
         .put("version", version.toString())
         .put("downloadUrl", downloadUrl)
@@ -71,7 +74,8 @@ internal class GithubUpdateRepository(context: Context) : UpdateRepository {
         val cachedJson = preferences.getString(CACHED_RELEASE_KEY, null) ?: return null
         return try {
             UpdateRelease.fromJson(cachedJson).takeIf {
-                it.version.isNewerThan(installed, installedVersionCode)
+                it.version.isNewerThan(installed, installedVersionCode) &&
+                    isReleaseCompatibleWithAbis(it, Build.SUPPORTED_ABIS.toList())
             }
         } catch (error: JSONException) {
             Log.w(TAG, "Discarding invalid cached update metadata.", error)
@@ -97,7 +101,12 @@ internal class GithubUpdateRepository(context: Context) : UpdateRepository {
                 throw IOException("GitHub update check failed (HTTP ${connection.responseCode}).")
             }
             val json = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val release = parseLatestRelease(json, installed, installedVersionCode)
+            val release = parseLatestRelease(
+                json,
+                installed,
+                installedVersionCode,
+                Build.SUPPORTED_ABIS.toList(),
+            )
             preferences.edit().apply {
                 if (release == null) remove(CACHED_RELEASE_KEY)
                 else putString(CACHED_RELEASE_KEY, release.toJson())
@@ -162,10 +171,10 @@ internal class GithubUpdateRepository(context: Context) : UpdateRepository {
         }
 
     private fun apkFile(release: UpdateRelease) =
-        File(File(appContext.filesDir, UPDATE_DIRECTORY), "Esper-v${release.version}.apk")
+        File(File(appContext.filesDir, UPDATE_DIRECTORY), release.assetName)
 
     private fun partialFile(release: UpdateRelease) =
-        File(File(appContext.filesDir, UPDATE_DIRECTORY), "Esper-v${release.version}.apk.part")
+        File(File(appContext.filesDir, UPDATE_DIRECTORY), "${release.assetName}.part")
 
     private fun verifyApk(apkFile: File, release: UpdateRelease) {
         val packageManager = appContext.packageManager
@@ -230,6 +239,7 @@ internal fun parseLatestRelease(
     json: String,
     installed: UpdateVersion,
     installedVersionCode: Int? = null,
+    supportedAbis: List<String> = emptyList(),
 ): UpdateRelease? {
     val response = JSONObject(json)
     if (response.optBoolean("draft", true) || response.optBoolean("prerelease", true)) return null
@@ -238,12 +248,18 @@ internal fun parseLatestRelease(
         ?: throw IOException("The latest GitHub release has an invalid version tag.")
     if (installedVersionCode?.let { !version.isNewerThan(installed, it) } ?: (version <= installed)) return null
 
-    val expectedAssetName = "Esper-$tag.apk"
     val assets = response.optJSONArray("assets") ?: JSONArray()
-    val asset = (0 until assets.length())
+    val assetsByName = (0 until assets.length())
         .map { assets.getJSONObject(it) }
-        .firstOrNull { it.optString("name") == expectedAssetName }
-        ?: throw IOException("The latest GitHub release does not contain $expectedAssetName.")
+        .associateBy { it.optString("name") }
+    val asset = supportedAbis.asSequence()
+        .filter { it in RELEASE_ABIS }
+        .mapNotNull { assetsByName["Esper-$tag-$it.apk"] }
+        .firstOrNull()
+        ?: assetsByName["Esper-$tag.apk"]
+        ?: throw NoCompatibleUpdateApkException(
+            "This release does not provide an APK compatible with this device's supported ABIs.",
+        )
     val downloadUrl = asset.getString("browser_download_url")
     if (!isExpectedReleaseAssetUrl(downloadUrl, version)) {
         throw IOException("The latest GitHub release contains an unexpected APK URL.")
@@ -264,9 +280,25 @@ private fun isExpectedReleaseAssetUrl(downloadUrl: String, version: UpdateVersio
         return false
     }
     val tag = "v$version"
+    val expectedAssetNames = buildSet {
+        add("Esper-$tag.apk")
+        RELEASE_ABIS.forEach { add("Esper-$tag-$it.apk") }
+    }
+    val assetName = url.path.substringAfterLast('/')
     return url.protocol == "https" &&
         url.host == "github.com" &&
-        url.path == "/ThePsychof/Esper/releases/download/$tag/Esper-$tag.apk" &&
+        url.path == "/ThePsychof/Esper/releases/download/$tag/$assetName" &&
+        assetName in expectedAssetNames &&
         url.query == null &&
         url.ref == null
 }
+
+internal fun isReleaseCompatibleWithAbis(release: UpdateRelease, supportedAbis: List<String>): Boolean =
+    release.assetName == "Esper-v${release.version}.apk" ||
+        supportedAbis.any { abi ->
+            abi in RELEASE_ABIS && release.assetName == "Esper-v${release.version}-$abi.apk"
+        }
+
+internal class NoCompatibleUpdateApkException(message: String) : IOException(message)
+
+private val RELEASE_ABIS = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")

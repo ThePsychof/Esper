@@ -65,6 +65,15 @@ android {
     namespace = "com.thepsychof.esper"
     compileSdk = 36
 
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            isUniversalApk = true
+        }
+    }
+
     defaultConfig {
         applicationId = "com.thepsychof.esper"
         minSdk = 26
@@ -157,7 +166,9 @@ dependencies {
 
     implementation(libs.androidx.media3.exoplayer)
     implementation("androidx.media3:media3-ui:${libs.androidx.media3.exoplayer.get().versionConstraint.requiredVersion}")
-    implementation(libs.androidx.media3.ffmpeg)
+    implementation("io.github.anilbeesetti:nextlib-media3ext:${libs.versions.media3.get()}-0.19.0")
+    implementation("androidx.media3:media3-exoplayer-hls:${libs.versions.media3.get()}")
+    implementation("androidx.media3:media3-exoplayer-dash:${libs.versions.media3.get()}")
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.core)

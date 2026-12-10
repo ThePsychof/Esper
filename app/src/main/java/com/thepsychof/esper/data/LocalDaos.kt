@@ -56,11 +56,17 @@ interface MediaFileDao {
     @Upsert
     suspend fun upsertAll(files: List<MediaFile>)
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insert(file: MediaFile): Long
+
     @Query(
         "UPDATE MediaFile SET isAvailable = 0 " +
             "WHERE folderId = :folderId AND lastSeenScanId != :scanId AND isAvailable = 1",
     )
     suspend fun markNotSeenInScan(folderId: Long, scanId: String): Int
+
+    @Query("UPDATE MediaFile SET isAvailable = 0 WHERE id = :id")
+    suspend fun markUnavailable(id: Long)
 
     @Query("SELECT * FROM MediaFile WHERE isAvailable = 1 ORDER BY displayName COLLATE NOCASE")
     fun observeAvailable(): Flow<List<MediaFile>>

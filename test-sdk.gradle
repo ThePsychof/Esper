@@ -1,0 +1,4 @@
+import java.util.Properties
+def p = new Properties()
+file("../nextlib/local.properties").withInputStream { p.load(it) }
+println "Parsed SDK: [${p.getProperty('sdk.dir')}]"
