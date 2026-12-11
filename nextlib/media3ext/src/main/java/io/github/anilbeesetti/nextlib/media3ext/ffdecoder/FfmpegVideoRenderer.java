@@ -26,6 +26,9 @@ public final class FfmpegVideoRenderer extends DecoderVideoRenderer {
 
     private static final String TAG = "FfmpegVideoRenderer";
 
+    /** Pick the thread count from the stream's resolution and the device's core count. */
+    private static final int AUTO_THREADS = 0;
+
     private static final int DEFAULT_NUM_OF_INPUT_BUFFERS = 4;
     private static final int DEFAULT_NUM_OF_OUTPUT_BUFFERS = 4;
     /* Default size based on 720p resolution video compressed by a factor of two. */
@@ -65,7 +68,7 @@ public final class FfmpegVideoRenderer extends DecoderVideoRenderer {
                 eventHandler,
                 eventListener,
                 maxDroppedFramesToNotify,
-                /* threads= */ getRuntime().availableProcessors(),
+                /* threads= */ AUTO_THREADS,
                 DEFAULT_NUM_OF_INPUT_BUFFERS,
                 DEFAULT_NUM_OF_OUTPUT_BUFFERS);
     }
@@ -96,6 +99,37 @@ public final class FfmpegVideoRenderer extends DecoderVideoRenderer {
         this.threads = threads;
         this.numInputBuffers = numInputBuffers;
         this.numOutputBuffers = numOutputBuffers;
+    }
+
+    /**
+     * Frame threading adds roughly one frame of latency and memory per thread, and slow cores
+     * stall the whole pipeline. Scale threads with resolution instead of using every core.
+     */
+    private static int chooseThreadCount(Format format) {
+        int cores = Math.max(1, getRuntime().availableProcessors());
+        long pixels = (long) Math.max(format.width, 0) * Math.max(format.height, 0);
+        int wanted;
+        if (pixels <= 1280L * 720L) {
+            wanted = 4;
+        } else if (pixels <= 1920L * 1088L) {
+            wanted = 6;
+        } else {
+            wanted = 8;
+        }
+        return Math.max(1, Math.min(wanted, cores));
+    }
+
+    /** Sized from the resolution so large I-frames do not force direct-buffer reallocations. */
+    private static int estimateInputBufferSize(Format format) {
+        if (format.maxInputSize != Format.NO_VALUE) {
+            return format.maxInputSize;
+        }
+        if (format.width <= 0 || format.height <= 0) {
+            return DEFAULT_INPUT_BUFFER_SIZE;
+        }
+        int estimate = Util.ceilDivide(format.width, 64) * Util.ceilDivide(format.height, 64)
+                * (64 * 64 * 3 / 2) / 2;
+        return Math.max(estimate, 128 * 1024);
     }
 
     @Override
@@ -139,8 +173,9 @@ public final class FfmpegVideoRenderer extends DecoderVideoRenderer {
     @Override
     protected Decoder<DecoderInputBuffer, ? extends VideoDecoderOutputBuffer, ? extends DecoderException> createDecoder(Format format, @Nullable CryptoConfig cryptoConfig) throws DecoderException {
         TraceUtil.beginSection("createFfmpegVideoDecoder");
-        int initialInputBufferSize = format.maxInputSize != Format.NO_VALUE ? format.maxInputSize : DEFAULT_INPUT_BUFFER_SIZE;
-        FfmpegVideoDecoder decoder = new FfmpegVideoDecoder(numInputBuffers, numOutputBuffers, initialInputBufferSize, threads, format);
+        int initialInputBufferSize = estimateInputBufferSize(format);
+        int decoderThreads = threads > 0 ? threads : chooseThreadCount(format);
+        FfmpegVideoDecoder decoder = new FfmpegVideoDecoder(numInputBuffers, numOutputBuffers, initialInputBufferSize, decoderThreads, format);
         this.decoder = decoder;
         TraceUtil.endSection();
         return decoder;

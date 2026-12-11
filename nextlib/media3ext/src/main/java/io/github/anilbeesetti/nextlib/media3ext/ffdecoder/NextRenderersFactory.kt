@@ -133,6 +133,8 @@ open class NextRenderersFactory(context: Context) : DefaultRenderersFactory(cont
             extensionRendererIndex--
         }
 
+        preloadNativeLibraries()
+
         try {
             val renderer = FfmpegVideoRenderer(
                 /* allowedJoiningTimeMs = */ allowedVideoJoiningTimeMs,
@@ -161,5 +163,16 @@ open class NextRenderersFactory(context: Context) : DefaultRenderersFactory(cont
 
     companion object {
         const val TAG = "NextRenderersFactory"
+
+        @Volatile
+        private var preloadStarted = false
+
+        /** Loads the FFmpeg libraries off the playback thread. Safe to call repeatedly. */
+        @JvmStatic
+        fun preloadNativeLibraries() {
+            if (preloadStarted) return
+            preloadStarted = true
+            Thread({ runCatching { FfmpegLibrary.isAvailable() } }, "ffmpeg-preload").start()
+        }
     }
 }

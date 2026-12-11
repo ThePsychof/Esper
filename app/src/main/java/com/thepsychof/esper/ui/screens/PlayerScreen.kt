@@ -178,7 +178,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
 
-internal val playbackSpeeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+internal val playbackSpeeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f)
 
 private enum class TrackDialog { AUDIO, SUBTITLES }
 private enum class PlayerGesture { SEEK, BRIGHTNESS, VOLUME }
@@ -535,6 +535,7 @@ fun PlayerScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
     var showPartyDialog by remember { mutableStateOf(false) }
+    var showSleepDialog by remember { mutableStateOf(false) }
     val partyState by PartySession.state.collectAsStateWithLifecycle()
     var externalSubtitleError by remember { mutableStateOf<String?>(null) }
     var interactionRevision by remember { mutableIntStateOf(0) }
@@ -1382,6 +1383,10 @@ fun PlayerScreen(
                     }
                     markInteraction()
                 },
+                loopLabel = loopLabel(state.loopStartMs, state.loopEndMs),
+                sleepRemainingMs = state.sleepRemainingMs,
+                onCycleLoop = viewModel::cycleLoop,
+                onOpenSleep = { showSleepDialog = true },
                 partyActive = partyState.role != PartySession.Role.NONE,
                 onOpenParty = { showPartyDialog = true },
                 onScreenshot = {
@@ -1686,7 +1691,7 @@ fun PlayerScreen(
                             label = "${speed}×",
                             selected = state.playbackSpeed == speed,
                             onClick = {
-                                viewModel.setPlaybackSpeed(speed)
+                                viewModel.chooseSpeed(speed)
                                 showSpeedDialog = false
                             },
                         )
@@ -1945,6 +1950,44 @@ fun PlayerScreen(
                 },
             )
         }
+    }
+
+    if (showSleepDialog) {
+        AlertDialog(
+            onDismissRequest = { showSleepDialog = false },
+            title = {
+                ApplyPlayerDialogSystemBars(true, activity)
+                Text("Sleep timer")
+            },
+            containerColor = EsperColors.Surface,
+            titleContentColor = EsperColors.Text,
+            textContentColor = EsperColors.Text,
+            text = {
+                Column {
+                    listOf(15, 30, 45, 60, 90).forEach { minutes ->
+                        TrackChoice(
+                            label = "$minutes minutes",
+                            selected = false,
+                            onClick = {
+                                viewModel.setSleepTimer(minutes)
+                                showSleepDialog = false
+                            },
+                        )
+                    }
+                    if (state.sleepRemainingMs != null) {
+                        TrackChoice(
+                            label = "Turn off timer",
+                            selected = false,
+                            onClick = {
+                                viewModel.setSleepTimer(null)
+                                showSleepDialog = false
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSleepDialog = false }) { Text("Close") } },
+        )
     }
 
     if (showPartyDialog) {
@@ -2509,6 +2552,10 @@ private fun PlayerControlsOverlay(
     onScreenshot: () -> Unit,
     partyActive: Boolean,
     onOpenParty: () -> Unit,
+    loopLabel: String,
+    sleepRemainingMs: Long?,
+    onCycleLoop: () -> Unit,
+    onOpenSleep: () -> Unit,
 ) {
     val remaining = (duration - statePosition).coerceAtLeast(0)
     val currentQueueIndex = playbackQueue.indexOfFirst { it.mediaFile.id == currentMediaFileId }
@@ -2723,6 +2770,22 @@ private fun PlayerControlsOverlay(
                     DropdownMenuItem(
                         text = { Text("Subtitle appearance · ${subtitleFontSizeSp.roundToInt()} sp") },
                         onClick = { onMoreDismiss(); onOpenSubtitleStyle(); onMoreInteraction() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(loopLabel) },
+                        onClick = { onMoreDismiss(); onCycleLoop(); onMoreInteraction() },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (sleepRemainingMs == null) {
+                                    "Sleep timer"
+                                } else {
+                                    "Sleep timer · ${sleepRemainingMs / 60_000 + 1} min left"
+                                },
+                            )
+                        },
+                        onClick = { onMoreDismiss(); onOpenSleep(); onMoreInteraction() },
                     )
                     DropdownMenuItem(
                         text = { Text("Playback information") },
@@ -3005,6 +3068,12 @@ private fun subtitleFontFamily(family: String): FontFamily =
         "monospace" -> FontFamily.Monospace
         else -> FontFamily.Default
     }
+
+private fun loopLabel(start: Long?, end: Long?): String = when {
+    start == null -> "A-B repeat · set start (A)"
+    end == null -> "A-B repeat · A at ${formatTime(start)}, tap to set end (B)"
+    else -> "A-B repeat · ${formatTime(start)} to ${formatTime(end)}, tap to clear"
+}
 
 private fun episodeLine(info: com.thepsychof.esper.data.EpisodePlaybackInfo): String {
     val coordinate = if (info.additionalEpisodeNumbers.isNotEmpty()) {

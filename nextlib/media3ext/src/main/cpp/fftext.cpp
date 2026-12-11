@@ -316,11 +316,19 @@ JNI_METHOD(nativeRender)(JNIEnv *env, jobject, jlong handle, jlong time, jint wi
     for (auto *im = images; im; im = im->next) {
         if (im->w <= 0 || im->h <= 0 || im->dst_x < left || im->dst_y < top ||
             im->w > right - im->dst_x || im->h > bottom - im->dst_y) continue;
+        // libass packs color as 0xRRGGBBAA where AA is transparency (0 = opaque).
+        const int opacity = 255 - (im->color & 255);
+        if (opacity == 0) continue;
+        const int red = im->color >> 24;
+        const int green = (im->color >> 16) & 255;
+        const int blue = (im->color >> 8) & 255;
         for (int y = 0; y < im->h; ++y) {
             auto *dst = row(im->dst_x, im->dst_y + y);
+            const uint8_t *mask = im->bitmap + static_cast<ptrdiff_t>(y) * im->stride;
             for (int x = 0; x < im->w; ++x) {
-                int alpha = (im->bitmap[y * im->stride + x] * (255 - (im->color & 255)) + 127) / 255;
-                blend(dst + x * 4, im->color >> 24, (im->color >> 16) & 255, (im->color >> 8) & 255, alpha);
+                const int coverage = mask[x];
+                if (!coverage) continue;  // most of a glyph, outline or shadow mask is empty
+                blend(dst + x * 4, red, green, blue, (coverage * opacity + 127) / 255);
             }
         }
     }
@@ -337,6 +345,7 @@ JNI_METHOD(nativeRender)(JNIEnv *env, jobject, jlong handle, jlong time, jint wi
                     int index = r->data[0][y * r->linesize[0] + x];
                     if (index >= r->nb_colors) continue;
                     uint32_t color = palette[index];
+                    if (!(color >> 24)) continue;  // fully transparent: blending is a no-op
                     blend(dst + x * 4, (color >> 16) & 255, (color >> 8) & 255, color & 255, color >> 24);
                 }
             }

@@ -46,7 +46,13 @@ struct Demuxer {
     std::vector<bool> supported;
     std::vector<TrueHdClock> trueHdClocks;
     int64_t startUs = 0;
+    jbyteArray readScratch = nullptr;
+    jsize readCapacity = 0;
+    jbyteArray sampleScratch = nullptr;
+    jsize sampleCapacity = 0;
     ~Demuxer() {
+        if (readScratch) env->DeleteGlobalRef(readScratch);
+        if (sampleScratch) env->DeleteGlobalRef(sampleScratch);
         av_packet_free(&packet);
         avformat_close_input(&format);
         if (io) av_freep(&io->buffer);
@@ -54,6 +60,22 @@ struct Demuxer {
         env->DeleteGlobalRef(owner);
     }
 };
+
+// Keeps one growable Java byte[] alive instead of allocating one per read or packet.
+bool ensureArray(JNIEnv *env, jbyteArray *array, jsize *capacity, jsize needed) {
+    if (*array && needed <= *capacity) return true;
+    jsize wanted = std::max<jsize>(needed, 64 * 1024);
+    if (*capacity <= INT32_MAX / 2) wanted = std::max<jsize>(wanted, *capacity * 2);
+    jbyteArray local = env->NewByteArray(wanted);
+    if (!local) return false;
+    auto global = static_cast<jbyteArray>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    if (!global) return false;
+    if (*array) env->DeleteGlobalRef(*array);
+    *array = global;
+    *capacity = wanted;
+    return true;
+}
 
 void fail(JNIEnv *env, const char *message, int error = 0) {
     if (env->ExceptionCheck()) return;
@@ -70,13 +92,11 @@ int readInput(void *opaque, uint8_t *buffer, int size) {
     auto *d = static_cast<Demuxer *>(opaque);
     JNIEnv *env = d->env;
     if (env->ExceptionCheck()) return AVERROR_EXTERNAL;
-    jbyteArray bytes = env->NewByteArray(size);
-    if (!bytes) return AVERROR(ENOMEM);
-    int count = env->CallIntMethod(d->owner, d->readInput, bytes, size);
+    if (!ensureArray(env, &d->readScratch, &d->readCapacity, size)) return AVERROR(ENOMEM);
+    int count = env->CallIntMethod(d->owner, d->readInput, d->readScratch, size);
     if (!env->ExceptionCheck() && count > 0 && count <= size) {
-        env->GetByteArrayRegion(bytes, 0, count, reinterpret_cast<jbyte *>(buffer));
+        env->GetByteArrayRegion(d->readScratch, 0, count, reinterpret_cast<jbyte *>(buffer));
     }
-    env->DeleteLocalRef(bytes);
     if (env->ExceptionCheck()) return AVERROR_EXTERNAL;
     return count > 0 && count <= size ? count : count == -1 ? AVERROR_EOF : AVERROR(EIO);
 }
@@ -216,7 +236,7 @@ Java_io_github_anilbeesetti_nextlib_media3ext_ffdecoder_FfmpegProgressiveMediaEx
     jclass cls = env->GetObjectClass(owner);
     d->readInput = env->GetMethodID(cls, "readInput", "([BI)I");
     d->seekInput = env->GetMethodID(cls, "seekInput", "(J)J");
-    d->sample = env->GetMethodID(cls, "onSample", "(IJJI[B)V");
+    d->sample = env->GetMethodID(cls, "onSample", "(IJJI[BI)V");
     jmethodID track = env->GetMethodID(cls, "onTrack", "(ILjava/lang/String;IIIIIIII[BLjava/lang/String;)V");
     jmethodID videoFormat = env->GetMethodID(cls, "onVideoFormat", "(IIFIII[B)V");
     jmethodID ended = env->GetMethodID(cls, "onTracksEnded", "(JZ)V");
@@ -369,13 +389,11 @@ Java_io_github_anilbeesetti_nextlib_media3ext_ffdecoder_FfmpegProgressiveMediaEx
         timeUs = d->trueHdClocks[p->stream_index].timestamp(pts, stream->time_base, stream->codecpar->sample_rate);
     }
     if (timeUs == AV_NOPTS_VALUE) return true;
-    jbyteArray bytes = env->NewByteArray(p->size);
-    if (!bytes) return false;
-    env->SetByteArrayRegion(bytes, 0, p->size, reinterpret_cast<jbyte *>(p->data));
+    if (!ensureArray(env, &d->sampleScratch, &d->sampleCapacity, p->size)) return false;
+    env->SetByteArrayRegion(d->sampleScratch, 0, p->size, reinterpret_cast<jbyte *>(p->data));
     int64_t durationUs = av_rescale_q(p->duration, stream->time_base, AV_TIME_BASE_Q);
     env->CallVoidMethod(d->owner, d->sample, p->stream_index, static_cast<jlong>(av_sat_sub64(timeUs, d->startUs)), static_cast<jlong>(durationUs),
-                       (p->flags & AV_PKT_FLAG_KEY) ? 1 : 0, bytes);
-    env->DeleteLocalRef(bytes);
+                       (p->flags & AV_PKT_FLAG_KEY) ? 1 : 0, d->sampleScratch, static_cast<jint>(p->size));
     return !env->ExceptionCheck();
 }
 

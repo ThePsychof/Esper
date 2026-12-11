@@ -17,6 +17,10 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlaybackException
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderManager
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegMediaSourceFactory
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import com.thepsychof.esper.data.DatabaseProvider
@@ -43,6 +47,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -76,6 +83,9 @@ data class PlayerUiState(
     val resumedFromMs: Long? = null,
     val unsupportedVideoFormat: String? = null,
     val networkWatchPrompt: Boolean = false,
+    val sleepRemainingMs: Long? = null,
+    val loopStartMs: Long? = null,
+    val loopEndMs: Long? = null,
 )
 
 data class NetworkWatchHint(
@@ -95,6 +105,7 @@ data class TrackOption(
     val supportsDelay: Boolean = false,
 )
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = PlaybackRepository(DatabaseProvider.get(application))
     private val memory = application.getSharedPreferences("player_memory", 0)
@@ -107,14 +118,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val mediaSourceFactory = FfmpegMediaSourceFactory(dataSourceFactory)
     val playerSettings: StateFlow<PlayerSettings> = _playerSettings.asStateFlow()
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private val decoderManager = DecoderManager()
+    private var videoFallbackUsed = false
+    private var audioFallbackUsed = false
+
     val player: ExoPlayer = ExoPlayer.Builder(
         application.applicationContext,
         NextRenderersFactory(application.applicationContext)
-            .setExtensionRendererMode(
-                androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
-            )
-            .setEnableDecoderFallback(true),
-    ).build()
+            .setDecoderManager(decoderManager),
+    )
+        .setLoadControl(buildLoadControl())
+        .build()
+        .also { decoderManager.attach(it) }
     private val partyBridge = PartyPlayerBridge(player, viewModelScope)
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -203,6 +218,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            if (retryWithFfmpeg(error)) return
             _state.value = _state.value.copy(
                 error = when (error.errorCode) {
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
@@ -221,14 +237,34 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         player.setHandleAudioBecomingNoisy(true)
         player.setPlaybackSpeed(_playerSettings.value.defaultSpeed)
         player.addListener(listener)
+        // Suspended until an A-B loop is actually set, so no idle wakeups.
+        viewModelScope.launch {
+            _state.map { it.loopStartMs to it.loopEndMs }
+                .distinctUntilChanged()
+                .collectLatest { (start, end) ->
+                    if (start == null || end == null) return@collectLatest
+                    while (true) {
+                        delay(150)
+                        if (!partyBridge.isGuest() && player.currentPosition >= end) {
+                            player.seekTo(start)
+                        }
+                    }
+                }
+        }
         persistenceJob = viewModelScope.launch {
             var lastPersistedAt = SystemClock.elapsedRealtime()
+            var lastPersistedPosition = -1L
             while (true) {
                 delay(1_000)
                 refresh()
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastPersistedAt >= 5_000) {
-                    persistPosition()
+                    // Paused or stopped: the position hasn't moved, so skip the write.
+                    val position = player.currentPosition
+                    if (position != lastPersistedPosition) {
+                        persistPosition()
+                        lastPersistedPosition = position
+                    }
                     lastPersistedAt = now
                 }
             }
@@ -238,6 +274,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun open(uri: String, fileId: Long?) {
         if (initializedUri == uri) return
         initializedUri = uri
+        resetDecoderFallbacks()
         currentUri = uri
         selectedExternalSubtitle = null
         externalSubtitleUpdateJob?.cancel()
@@ -276,6 +313,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 player.seekTo(saved.positionMs)
                 _state.value = _state.value.copy(resumedFromMs = saved.positionMs)
             }
+            memory.getFloat("title:${titleKey()}:speed", 0f).takeIf { it > 0f }?.let { player.setPlaybackSpeed(it) }
             player.playWhenReady = true
             refresh()
             restoreSubtitle(uri)
@@ -457,7 +495,47 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPlaybackSpeed(speed: Float) {
         if (partyBridge.isGuest()) return
-        player.setPlaybackSpeed(speed.coerceIn(0.25f, 2f))
+        player.setPlaybackSpeed(speed.coerceIn(0.25f, 4f))
+    }
+
+    fun chooseSpeed(speed: Float) {
+        if (partyBridge.isGuest()) return
+        val clamped = speed.coerceIn(0.25f, 4f)
+        setPlaybackSpeed(clamped)
+        memory.edit().putFloat("title:${titleKey()}:speed", clamped).apply()
+    }
+
+    private var sleepJob: Job? = null
+
+    fun setSleepTimer(minutes: Int?) {
+        sleepJob?.cancel()
+        if (minutes == null) {
+            _state.value = _state.value.copy(sleepRemainingMs = null)
+            return
+        }
+        val endsAt = SystemClock.elapsedRealtime() + minutes * 60_000L
+        sleepJob = viewModelScope.launch {
+            while (true) {
+                val left = endsAt - SystemClock.elapsedRealtime()
+                if (left <= 0) break
+                _state.value = _state.value.copy(sleepRemainingMs = left)
+                delay(1_000)
+            }
+            player.pause()
+            _state.value = _state.value.copy(sleepRemainingMs = null)
+        }
+    }
+
+    fun cycleLoop() {
+        val current = _state.value
+        val position = player.currentPosition.coerceAtLeast(0)
+        val start = current.loopStartMs
+        _state.value = when {
+            start == null -> current.copy(loopStartMs = position, loopEndMs = null)
+            current.loopEndMs == null ->
+                if (position > start + 500) current.copy(loopEndMs = position) else current
+            else -> current.copy(loopStartMs = null, loopEndMs = null)
+        }
     }
 
     fun addExternalSubtitle(uri: String, mimeType: String, label: String) {
@@ -585,10 +663,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun selectTrack(option: TrackOption) {
         val language = option.group.getFormat(option.trackIndex).language?.takeIf { it != "und" }
         if (option.trackType == C.TRACK_TYPE_TEXT) {
-            memory.edit().putBoolean("text_enabled", true).apply()
-            language?.let { memory.edit().putString("text_language", it).apply() }
+            memory.edit().putBoolean("text_enabled", true)
+                .putBoolean("title:${titleKey()}:text_enabled", true).apply()
+            language?.let {
+                memory.edit().putString("text_language", it)
+                    .putString("title:${titleKey()}:text_language", it).apply()
+            }
         } else if (option.trackType == C.TRACK_TYPE_AUDIO) {
-            language?.let { memory.edit().putString("audio_language", it).apply() }
+            language?.let {
+                memory.edit().putString("audio_language", it)
+                    .putString("title:${titleKey()}:audio_language", it).apply()
+            }
         }
         if (option.trackType == C.TRACK_TYPE_TEXT) {
             val external = externalSubtitles.firstOrNull {
@@ -610,7 +695,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun disableTrackType(trackType: Int) {
-        if (trackType == C.TRACK_TYPE_TEXT) memory.edit().putBoolean("text_enabled", false).apply()
+        if (trackType == C.TRACK_TYPE_TEXT) memory.edit().putBoolean("text_enabled", false)
+            .putBoolean("title:${titleKey()}:text_enabled", false).apply()
         if (trackType == C.TRACK_TYPE_TEXT) deactivateExternalSubtitle()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(trackType)
@@ -794,14 +880,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         player.playWhenReady = shouldResume
     }
 
+    private fun titleKey(): String =
+    _state.value.episodeInfo?.showTitle?.let { "show:${it.lowercase()}" }
+        ?: mediaFileId?.let { "file:$it" }
+        ?: "uri:${currentUri.hashCode()}"
+
     private fun applySubtitlePreference() {
-        val enabled = memory.getBoolean("text_enabled", _playerSettings.value.subtitlesEnabledByDefault)
+        val enabled = memory.getBoolean(
+            "title:${titleKey()}:text_enabled",
+            memory.getBoolean("text_enabled", _playerSettings.value.subtitlesEnabledByDefault),
+        )
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
-            .setPreferredAudioLanguage(memory.getString("audio_language", null))
+            .setPreferredAudioLanguage(
+                memory.getString("title:${titleKey()}:audio_language", null)
+                    ?: memory.getString("audio_language", null),
+            )
             .setPreferredTextLanguage(
-                if (externalSubtitles.isEmpty()) memory.getString("text_language", null) else null,
+                if (externalSubtitles.isEmpty()) {
+                    memory.getString("title:${titleKey()}:text_language", null)
+                        ?: memory.getString("text_language", null)
+                } else {
+                    null
+                },
             )
             .build()
     }
@@ -869,8 +971,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         persistenceJob?.cancel()
         externalSubtitleUpdateJob?.cancel()
+        sleepJob?.cancel()
         partyBridge.stop()
         player.removeListener(listener)
+        decoderManager.detach()
         player.release()
         synchronized(subtitleCacheFiles) {
             subtitleCacheFiles.distinct().forEach(File::delete)
@@ -879,7 +983,68 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         super.onCleared()
     }
 
+    private fun resetDecoderFallbacks() {
+        videoFallbackUsed = false
+        audioFallbackUsed = false
+        decoderManager.selectVideoDecoder(DecoderMode.AUTO)
+        decoderManager.selectAudioDecoder(DecoderMode.AUTO)
+    }
+
+    /**
+     * MediaCodec fallback only covers decoder initialisation. If a hardware decoder fails
+     * at runtime, retry once with the bundled FFmpeg decoder from the current position.
+     */
+    private fun retryWithFfmpeg(error: PlaybackException): Boolean {
+        val decoderFailure = when (error.errorCode) {
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> true
+            else -> false
+        }
+        if (!decoderFailure) return false
+        val mimeType = (error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType
+            ?: return false
+        val switched = when {
+            MimeTypes.isVideo(mimeType) && !videoFallbackUsed &&
+                decoderManager.videoMode != DecoderMode.FFMPEG -> {
+                videoFallbackUsed = true
+                decoderManager.selectVideoDecoder(DecoderMode.FFMPEG)
+                true
+            }
+            MimeTypes.isAudio(mimeType) && !audioFallbackUsed &&
+                decoderManager.audioMode != DecoderMode.FFMPEG -> {
+                audioFallbackUsed = true
+                decoderManager.selectAudioDecoder(DecoderMode.FFMPEG)
+                true
+            }
+            else -> false
+        }
+        if (!switched) return false
+        _state.value = _state.value.copy(error = null)
+        player.prepare()
+        return true
+    }
+
     private companion object {
         const val MAX_SUBTITLE_FILE_BYTES = 10L * 1024 * 1024
+
+        fun buildLoadControl(): DefaultLoadControl {
+            // Buffers live on the Java heap. Media3's fixed ~137 MB cap is risky on small heaps
+            // and wasteful elsewhere, so scale it with the heap this device grants the app.
+            val targetBytes = (Runtime.getRuntime().maxMemory() / 6)
+                .coerceIn(32L * 1024 * 1024, 128L * 1024 * 1024)
+                .toInt()
+            return DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 30_000,
+                    /* maxBufferMs = */ 50_000,
+                    /* bufferForPlaybackMs = */ 1_000,
+                    /* bufferForPlaybackAfterRebufferMs = */ 3_000,
+                )
+                .setTargetBufferBytes(targetBytes)
+                .build()
+        }
     }
 }

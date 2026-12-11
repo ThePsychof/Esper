@@ -79,6 +79,7 @@ class FfmpegTextRenderer private constructor(private val renderer: NativeRendere
         private var height = 720
         var playbackPositionUs = 0L
         private var lastRenderedPositionUs = C.TIME_UNSET
+        private var lastNativeRenderUs = C.TIME_UNSET
         var seekPositionUs = C.TIME_UNSET
 
         val offsetUs: Long get() = streamOffsetUs
@@ -114,6 +115,7 @@ class FfmpegTextRenderer private constructor(private val renderer: NativeRendere
         override fun onPositionReset(positionUs: Long, joining: Boolean, sampleStreamIsResetToKeyFrame: Boolean) {
             val targetUs = if (seekPositionUs == C.TIME_UNSET) positionUs else seekPositionUs
             seekPositionUs = C.TIME_UNSET
+            lastNativeRenderUs = C.TIME_UNSET
             val bitmapCovered = targetUs >= lastRenderedPositionUs &&
                 (inputEnded || (pending && targetUs <= input.timeUs) || targetUs == lastRenderedPositionUs)
             if (format?.sampleMimeType == MimeTypes.TEXT_SSA && initialization != null) {
@@ -139,7 +141,10 @@ class FfmpegTextRenderer private constructor(private val renderer: NativeRendere
             updateOutput(emptyList(), positionUs)
         }
 
-        fun invalidateOutput() { decoder?.invalidateOutput() }
+        fun invalidateOutput() {
+            lastNativeRenderUs = C.TIME_UNSET
+            decoder?.invalidateOutput()
+        }
 
         private fun resetDecoder() {
             // A detached initializer owns its eventual result; never block playback to cancel it.
@@ -149,6 +154,7 @@ class FfmpegTextRenderer private constructor(private val renderer: NativeRendere
             decoder?.close()
             decoder = null
             lastRenderedPositionUs = C.TIME_UNSET
+            lastNativeRenderUs = C.TIME_UNSET
             input.clear()
             pending = false
             inputEnded = false
@@ -191,7 +197,16 @@ class FfmpegTextRenderer private constructor(private val renderer: NativeRendere
                 if (pending || inputEnded) break
             }
             decoder?.let {
-                it.render(positionUs, width, height)?.let { cues -> updateOutput(cues, positionUs) }
+                // While playing, ExoPlayer calls render() about every 10 ms, far more often than
+                // subtitles change. Paused, after a seek, or after an invalidation it renders at once.
+                val due = state != Renderer.STATE_STARTED ||
+                    lastNativeRenderUs == C.TIME_UNSET ||
+                    positionUs < lastNativeRenderUs ||
+                    positionUs - lastNativeRenderUs >= MIN_NATIVE_RENDER_INTERVAL_US
+                if (due) {
+                    lastNativeRenderUs = positionUs
+                    it.render(positionUs, width, height)?.let { cues -> updateOutput(cues, positionUs) }
+                }
                 outputEnded = inputEnded && !pending && positionUs >= it.endTimeUs()
             } ?: run { outputEnded = inputEnded }
             lastRenderedPositionUs = positionUs
@@ -309,6 +324,7 @@ class FfmpegTextRenderer private constructor(private val renderer: NativeRendere
             Thread(task, "nextlib-subtitle-init").apply { isDaemon = true }
         }
         internal const val MSG_SET_VIEWPORT = 10_001
+        internal const val MIN_NATIVE_RENDER_INTERVAL_US = 20_000L
     }
 }
 

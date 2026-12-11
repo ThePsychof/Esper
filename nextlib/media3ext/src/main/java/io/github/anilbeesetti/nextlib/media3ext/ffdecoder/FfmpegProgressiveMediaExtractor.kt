@@ -45,6 +45,7 @@ internal class FfmpegProgressiveMediaExtractor(
     private var handle = 0L
     private var started = false
     private var pendingSeekUs: Long? = null
+    private var sampleScratch = ByteArray(0)
 
     override fun init(dataReader: DataReader, uri: Uri, responseHeaders: Map<String, List<String>>, position: Long, length: Long, output: ExtractorOutput) {
         reader = dataReader
@@ -203,15 +204,33 @@ internal class FfmpegProgressiveMediaExtractor(
         else String.format(Locale.ROOT, "%02d:%02d:%02d,%03d", ms / 3_600_000, ms / 60_000 % 60, ms / 1_000 % 60, ms % 1_000)
     }
 
-    private fun onSample(index: Int, timeUs: Long, durationUs: Long, flags: Int, bytes: ByteArray) {
+    // `bytes` is a native-owned scratch array reused for every packet: only `size` bytes are valid,
+    // and it must not be kept after this call returns (sampleData copies synchronously).
+    private fun onSample(index: Int, timeUs: Long, durationUs: Long, flags: Int, bytes: ByteArray, size: Int) {
         val track = tracks[index] ?: return
-        val data = when (mimes[index]) {
-            MimeTypes.TEXT_SSA -> ("Dialogue: 0:00:00.00,${subtitleTime(durationUs, true)},".toByteArray() + bytes)
-            MimeTypes.APPLICATION_SUBRIP -> "1\n00:00:00,000 --> ${subtitleTime(durationUs, false)}\n${bytes.toString(Charsets.UTF_8)}\n".toByteArray()
-            else -> nalLengths[index]?.let { annexB(bytes, it) } ?: bytes
+        var data = bytes
+        var length = size
+        when (mimes[index]) {
+            MimeTypes.TEXT_SSA -> {
+                data = "Dialogue: 0:00:00.00,${subtitleTime(durationUs, true)},".toByteArray() + bytes.copyOfRange(0, size)
+                length = data.size
+            }
+            MimeTypes.APPLICATION_SUBRIP -> {
+                data = "1\n00:00:00,000 --> ${subtitleTime(durationUs, false)}\n${String(bytes, 0, size, Charsets.UTF_8)}\n".toByteArray()
+                length = data.size
+            }
+            else -> nalLengths[index]?.let { lengthSize ->
+                val total = annexBSize(bytes, size, lengthSize)
+                if (sampleScratch.size < total) {
+                    sampleScratch = ByteArray(maxOf(total, sampleScratch.size * 2, 64 * 1024))
+                }
+                annexBWrite(bytes, size, lengthSize, sampleScratch)
+                data = sampleScratch
+                length = total
+            }
         }
-        track.sampleData(ParsableByteArray(data), data.size)
-        track.sampleMetadata(timeUs, flags, data.size, 0, null)
+        track.sampleData(ParsableByteArray(data, length), length)
+        track.sampleMetadata(timeUs, flags, length, 0, null)
     }
 
     private external fun nativeOpen(): Long
@@ -222,20 +241,44 @@ internal class FfmpegProgressiveMediaExtractor(
 
 /** Converts container length-prefixed NAL units to the Annex B form shared by both renderers. */
 internal fun annexB(bytes: ByteArray, lengthSize: Int): ByteArray {
+    val output = ByteArray(annexBSize(bytes, bytes.size, lengthSize))
+    annexBWrite(bytes, bytes.size, lengthSize, output)
+    return output
+}
+
+/** Validates the first [length] bytes and returns the exact Annex B size, so callers allocate once. */
+internal fun annexBSize(bytes: ByteArray, length: Int, lengthSize: Int): Int {
     if (lengthSize !in 1..4) throw IOException("Invalid NAL length size")
-    val output = ByteArrayOutputStream(bytes.size)
+    var total = 0L
     var offset = 0
-    while (offset < bytes.size) {
-        if (bytes.size - offset < lengthSize) throw IOException("Truncated NAL length")
+    while (offset < length) {
+        if (length - offset < lengthSize) throw IOException("Truncated NAL length")
         var size = 0L
         repeat(lengthSize) { size = (size shl 8) or (bytes[offset++].toLong() and 255) }
-        if (size > bytes.size - offset) throw IOException("Truncated NAL unit")
-        if (output.size().toLong() + size + 4 > 32 * 1024 * 1024) throw IOException("Oversized Annex B sample")
-        output.write(byteArrayOf(0, 0, 0, 1))
-        output.write(bytes, offset, size.toInt())
+        if (size > length - offset) throw IOException("Truncated NAL unit")
+        total += size + 4
+        if (total > 32 * 1024 * 1024) throw IOException("Oversized Annex B sample")
         offset += size.toInt()
     }
-    return output.toByteArray()
+    return total.toInt()
+}
+
+/** Writes Annex B into [output]. Call [annexBSize] first: it validates and sizes the buffer. */
+internal fun annexBWrite(bytes: ByteArray, length: Int, lengthSize: Int, output: ByteArray) {
+    var offset = 0
+    var out = 0
+    while (offset < length) {
+        var size = 0
+        repeat(lengthSize) { size = (size shl 8) or (bytes[offset++].toInt() and 255) }
+        output[out] = 0
+        output[out + 1] = 0
+        output[out + 2] = 0
+        output[out + 3] = 1
+        out += 4
+        System.arraycopy(bytes, offset, output, out, size)
+        out += size
+        offset += size
+    }
 }
 
 /** The two Vorbis decoder headers inside FFmpeg's three-header Xiph private data. */
