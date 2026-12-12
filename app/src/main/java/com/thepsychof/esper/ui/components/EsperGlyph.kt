@@ -49,6 +49,13 @@ enum class EsperGlyph {
     MORE,
     BRIGHTNESS,
     VOLUME,
+    SORT,
+    CALENDAR,
+    DONE_ALL,
+    CLEAR_ALL,
+    FOLDER_ADD,
+    CAPTIONS,
+    PIP,
 }
 
 @Composable
@@ -328,6 +335,54 @@ fun EsperIcon(
                     val y2 = 0.5f + kotlin.math.sin(angle).toFloat() * 0.44f
                     line(x1, y1, x2, y2)
                 }
+            }
+            EsperGlyph.SORT -> {
+                line(0.18f, 0.28f, 0.82f, 0.28f)
+                line(0.28f, 0.5f, 0.72f, 0.5f)
+                line(0.4f, 0.72f, 0.6f, 0.72f)
+            }
+            EsperGlyph.CALENDAR -> {
+                drawRoundRect(tint, Offset(w * 0.16f, h * 0.22f), Size(w * 0.68f, h * 0.62f), style = stroke)
+                line(0.16f, 0.42f, 0.84f, 0.42f)
+                line(0.34f, 0.14f, 0.34f, 0.28f)
+                line(0.66f, 0.14f, 0.66f, 0.28f)
+            }
+            EsperGlyph.DONE_ALL -> {
+                line(0.08f, 0.52f, 0.28f, 0.72f)
+                line(0.28f, 0.72f, 0.62f, 0.3f)
+                line(0.46f, 0.66f, 0.52f, 0.72f)
+                line(0.52f, 0.72f, 0.92f, 0.28f)
+            }
+            EsperGlyph.CLEAR_ALL -> {
+                drawCircle(tint, radius = w * 0.34f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                line(0.26f, 0.74f, 0.74f, 0.26f)
+            }
+            EsperGlyph.FOLDER_ADD -> {
+                val folder = Path().apply {
+                    moveTo(w * 0.12f, h * 0.22f)
+                    lineTo(w * 0.4f, h * 0.22f)
+                    lineTo(w * 0.5f, h * 0.34f)
+                    lineTo(w * 0.88f, h * 0.34f)
+                    lineTo(w * 0.88f, h * 0.8f)
+                    lineTo(w * 0.12f, h * 0.8f)
+                    close()
+                }
+                drawPath(folder, tint, style = stroke)
+                line(0.5f, 0.45f, 0.5f, 0.69f)
+                line(0.38f, 0.57f, 0.62f, 0.57f)
+            }
+            EsperGlyph.CAPTIONS -> {
+                drawRoundRect(tint, Offset(w * 0.08f, h * 0.2f), Size(w * 0.84f, h * 0.6f), style = stroke)
+                line(0.42f, 0.4f, 0.26f, 0.4f)
+                line(0.26f, 0.4f, 0.26f, 0.6f)
+                line(0.26f, 0.6f, 0.42f, 0.6f)
+                line(0.74f, 0.4f, 0.58f, 0.4f)
+                line(0.58f, 0.4f, 0.58f, 0.6f)
+                line(0.58f, 0.6f, 0.74f, 0.6f)
+            }
+            EsperGlyph.PIP -> {
+                drawRoundRect(tint, Offset(w * 0.08f, h * 0.18f), Size(w * 0.84f, h * 0.64f), style = stroke)
+                drawRoundRect(tint, Offset(w * 0.48f, h * 0.48f), Size(w * 0.34f, h * 0.24f))
             }
             EsperGlyph.VOLUME -> {
                 val speaker = Path().apply {

@@ -32,6 +32,16 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -304,13 +314,10 @@ fun HeroBanner(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (onPlay != null) {
                     androidx.compose.material3.Button(onClick = onPlay) {
-                        EsperIcon(EsperGlyph.PLAY, null, Modifier.size(18.dp), EsperColors.Background)
-                        Text("Play")
+                        EsperIcon(EsperGlyph.PLAY, "Play", Modifier.size(22.dp), EsperColors.Background)
                     }
                 }
-                androidx.compose.material3.OutlinedButton(onClick = onDetails) {
-                    Text("Details")
-                }
+                IconAction(EsperGlyph.INFO, "Details", onDetails)
             }
         }
     }
@@ -386,4 +393,96 @@ fun EmptyCinemaState(
 }
 
 private fun Modifier.widthPoster(): Modifier = this.then(Modifier.width(142.dp))
+
+/** Icon button. Long-press shows what it does. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun IconAction(
+    glyph: EsperGlyph,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = EsperColors.Cyan,
+    enabled: Boolean = true,
+    badge: String? = null,
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val color = if (enabled) tint else EsperColors.Muted
+    Row(
+        modifier
+            .heightIn(min = 44.dp)
+            .widthIn(min = 44.dp)
+            .clip(RoundedCornerShape(50))
+            .background(EsperColors.SurfaceHigh)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    android.widget.Toast.makeText(context, label, android.widget.Toast.LENGTH_SHORT).show()
+                },
+            )
+            .semantics { contentDescription = label }
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        EsperIcon(glyph, null, Modifier.size(20.dp), color)
+        badge?.let {
+            Text(it, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium, color = color)
+        }
+    }
+}
+
+/** Title with a search icon that expands into a text field. */
+@Composable
+fun SearchHeader(
+    title: String,
+    count: Int,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    hint: String,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    var wantFocus by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val searching = open || query.isNotEmpty()
+    BackHandler(enabled = searching) {
+        onQueryChange("")
+        open = false
+    }
+    Crossfade(targetState = searching, label = "search-header") { showField ->
+        if (showField) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                placeholder = { Text(hint) },
+                leadingIcon = { EsperIcon(EsperGlyph.SEARCH, null, Modifier.size(20.dp), EsperColors.Cyan) },
+                trailingIcon = {
+                    IconButton(onClick = { onQueryChange(""); open = false }) {
+                        EsperIcon(EsperGlyph.CLOSE, "Close search", Modifier.size(20.dp), EsperColors.Muted)
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                shape = RoundedCornerShape(50),
+            )
+            LaunchedEffect(Unit) {
+                if (wantFocus) {
+                    focus.requestFocus()
+                    wantFocus = false
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.headlineMedium, color = EsperColors.Text)
+                Text("$count", Modifier.padding(start = 10.dp), color = EsperColors.Muted)
+                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                IconAction(EsperGlyph.SEARCH, hint, { wantFocus = true; open = true })
+            }
+        }
+    }
+}
 

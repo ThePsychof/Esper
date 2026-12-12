@@ -62,6 +62,7 @@ import com.thepsychof.esper.ui.AppRefreshViewModel
 import com.thepsychof.esper.ui.LibraryViewModel
 import com.thepsychof.esper.ui.MetadataIdentificationUiState
 import com.thepsychof.esper.ui.components.ContentHeading
+import com.thepsychof.esper.ui.components.IconAction
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.components.EmptyCinemaState
@@ -150,12 +151,20 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(
-                        onClick = { folderPicker.launch(null) },
+                    IconAction(
+                        EsperGlyph.FOLDER_ADD,
+                        "Add media folder",
+                        { folderPicker.launch(null) },
                         enabled = !loading && !refreshState.running,
-                    ) { Text("Add media folder") }
+                    )
                     if (unknownCount > 0) {
-                        OutlinedButton(onClick = onOpenUnknown) { Text("Review $unknownCount unknown") }
+                        IconAction(
+                            EsperGlyph.WARNING,
+                            "Review $unknownCount unknown",
+                            onOpenUnknown,
+                            tint = EsperColors.Violet,
+                            badge = "$unknownCount",
+                        )
                     }
                 }
             }
@@ -282,11 +291,11 @@ fun LibraryScreen(
                                         tint = EsperColors.Muted,
                                     )
                                 }
-                                Text(
-                                    if (entry?.isUnknown == false) "Identified" else "Needs match",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (entry?.isUnknown == false) EsperColors.Cyan else EsperColors.Violet,
-                                    modifier = Modifier.padding(start = 4.dp),
+                                EsperIcon(
+                                    if (entry?.isUnknown == false) EsperGlyph.CHECK else EsperGlyph.WARNING,
+                                    contentDescription = if (entry?.isUnknown == false) "Identified" else "Needs match",
+                                    modifier = Modifier.padding(start = 4.dp).size(18.dp),
+                                    tint = if (entry?.isUnknown == false) EsperColors.Cyan else EsperColors.Violet,
                                 )
                             }
                         }

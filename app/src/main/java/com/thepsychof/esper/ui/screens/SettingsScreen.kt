@@ -1,6 +1,20 @@
 package com.thepsychof.esper.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
@@ -40,6 +54,8 @@ import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.theme.EsperColors
 
+private const val DONATION_BTC_ADDRESS = "bc1q8fxtf2a892rsn0jr94zlev7wttfs9mqcp6kan9"
+
 @Composable
 fun SettingsScreen(
     onOpenLibrary: () -> Unit = {},
@@ -47,6 +63,10 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(),
 ) {
+    val context = LocalContext.current
+    val versionName = remember {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    }
     val message by viewModel.message.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val exportPicker = rememberLauncherForActivityResult(
@@ -139,10 +159,53 @@ fun SettingsScreen(
                 contentScale = ContentScale.Fit,
             )
             Text("Esper keeps your library and playback history on this device.", color = EsperColors.Muted)
+            Text(
+                "Version $versionName",
+                style = MaterialTheme.typography.labelMedium,
+                color = EsperColors.Text,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("₿", style = MaterialTheme.typography.titleLarge, color = Color(0xFFF7931A))
+                Text(
+                    "Support Esper · Bitcoin only",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = EsperColors.Text,
+                )
+            }
+            SelectionContainer {
+                Text(
+                    DONATION_BTC_ADDRESS,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = EsperColors.Muted,
+                )
+            }
+            OutlinedButton(
+                onClick = {
+                    try {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("bitcoin:$DONATION_BTC_ADDRESS")),
+                        )
+                    } catch (_: ActivityNotFoundException) {
+                        copyDonationAddress(context)
+                    }
+                },
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_donate),
+                    contentDescription = null,
+                    modifier = Modifier.padding(end = 8.dp).size(18.dp),
+                    tint = EsperColors.Cyan,
+                )
+                Text("Donate with Bitcoin")
+            }
+            OutlinedButton(onClick = { copyDonationAddress(context) }) { Text("Copy address") }
             Image(
                 painter = painterResource(R.drawable.tmdb_logo),
                 contentDescription = "TMDB logo",
-                modifier = Modifier.fillMaxWidth().height(24.dp),
+                modifier = Modifier.size(width = 75.dp, height = 32.dp),
                 contentScale = ContentScale.Fit,
             )
             Text(
@@ -206,6 +269,15 @@ private fun SettingsGroup(
                 }
             }
         }
+    }
+}
+
+private fun copyDonationAddress(context: Context) {
+    context.getSystemService(ClipboardManager::class.java)
+        .setPrimaryClip(ClipData.newPlainText("Bitcoin address", DONATION_BTC_ADDRESS))
+    // Android 13+ shows its own clipboard confirmation.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        Toast.makeText(context, "Bitcoin address copied", Toast.LENGTH_SHORT).show()
     }
 }
 

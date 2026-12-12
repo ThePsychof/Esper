@@ -490,6 +490,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (partyBridge.isGuest()) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastPreviewAt < 100) return
+        // Wait until the previous seek has finished
+        if (player.playbackState != Player.STATE_READY) return
         lastPreviewAt = now
         player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
         player.seekTo(positionMs.coerceAtMost((player.duration - 1_000).coerceAtLeast(0)))
@@ -1029,6 +1031,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             else -> false
         }
         if (!decoderFailure) return false
+        // First runtime failure: let retryAutomatically() try the same decoder again
+        if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED &&
+            SystemClock.elapsedRealtime() - lastAutoRetryAt > 30_000
+        ) return false
         val mimeType = (error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType
             ?: return false
         val switched = when {

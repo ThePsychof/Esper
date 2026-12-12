@@ -59,6 +59,9 @@ import com.thepsychof.esper.ui.components.EmptyCinemaState
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.components.HeroBanner
+import com.thepsychof.esper.ui.components.IconAction
+import com.thepsychof.esper.ui.components.SearchHeader
+import androidx.compose.foundation.layout.Spacer
 import com.thepsychof.esper.ui.components.MediaDeleteRequests
 import com.thepsychof.esper.ui.components.NeonPullToRefreshBox
 import com.thepsychof.esper.ui.components.PosterCard
@@ -368,46 +371,23 @@ private fun MovieBrowseScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) { ErrorBanner(message) }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    Text("Movies", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        "${entries.size} in your collection",
-                        color = EsperColors.Muted,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-                    )
-                }
+                SearchHeader("Movies", entries.size, query, { query = it }, "Search your movies")
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
-                BulkWatchStatusActions(
-                    onMarkAllWatched = { viewModel.setMovieStatus(WatchState.FINISHED) },
-                    onClearStatuses = { viewModel.setMovieStatus(WatchState.NONE) },
-                )
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    leadingIcon = {
-                        EsperIcon(EsperGlyph.SEARCH, "Search movies", Modifier.padding(2.dp), EsperColors.Muted)
-                    },
-                    placeholder = { Text("Search your movies") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                )
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                FlowRow(
+                Row(
+                    Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box {
-                        OutlinedButton(onClick = { sortMenu = true }) { Text("Sort · ${sort.label}") }
+                        IconAction(EsperGlyph.SORT, "Sort: ${sort.label}", { sortMenu = true })
                         DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
                             MovieSort.values().forEach { option ->
                                 DropdownMenuItem(
                                     text = { Text(option.label) },
+                                    trailingIcon = if (sort == option) {
+                                        { EsperIcon(EsperGlyph.CHECK, "Selected", Modifier.size(18.dp), EsperColors.Cyan) }
+                                    } else null,
                                     onClick = { sort = option; sortMenu = false },
                                 )
                             }
@@ -415,9 +395,12 @@ private fun MovieBrowseScreen(
                     }
                     if (years.isNotEmpty()) {
                         Box {
-                            OutlinedButton(onClick = { yearMenu = true }) {
-                                Text(selectedYear?.toString() ?: "All years")
-                            }
+                            IconAction(
+                                EsperGlyph.CALENDAR,
+                                "Filter by year",
+                                { yearMenu = true },
+                                badge = selectedYear?.toString(),
+                            )
                             DropdownMenu(expanded = yearMenu, onDismissRequest = { yearMenu = false }) {
                                 DropdownMenuItem(
                                     text = { Text("All years") },
@@ -432,6 +415,11 @@ private fun MovieBrowseScreen(
                             }
                         }
                     }
+                    Spacer(Modifier.weight(1f))
+                    BulkWatchStatusActions(
+                        onMarkAllWatched = { viewModel.setMovieStatus(WatchState.FINISHED) },
+                        onClearStatuses = { viewModel.setMovieStatus(WatchState.NONE) },
+                    )
                 }
             }
             if (filtered.isEmpty()) {
@@ -493,33 +481,15 @@ private fun ShowBrowseScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) { ErrorBanner(message) }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    Text("TV Shows", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        "${shows.size} shows in your collection",
-                        color = EsperColors.Muted,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                SearchHeader("TV Shows", shows.size, query, { query = it }, "Search your shows")
+            }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    BulkWatchStatusActions(
+                        onMarkAllWatched = { viewModel.setAllEpisodeStatus(WatchState.FINISHED) },
+                        onClearStatuses = { viewModel.setAllEpisodeStatus(WatchState.NONE) },
                     )
                 }
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                BulkWatchStatusActions(
-                    onMarkAllWatched = { viewModel.setAllEpisodeStatus(WatchState.FINISHED) },
-                    onClearStatuses = { viewModel.setAllEpisodeStatus(WatchState.NONE) },
-                )
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    leadingIcon = {
-                        EsperIcon(EsperGlyph.SEARCH, "Search shows", Modifier.padding(2.dp), EsperColors.Muted)
-                    },
-                    placeholder = { Text("Search your shows") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                )
             }
             if (filtered.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -575,35 +545,9 @@ private fun BulkWatchStatusActions(
             dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } },
         )
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-        if (maxWidth < 360.dp) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(	onClick = { pending = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Mark all watched")
-                }
-                OutlinedButton(onClick = { pending = false }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Clear statuses")
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    	onClick = { pending = true },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Mark all watched", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                OutlinedButton(
-                    onClick = { pending = false },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Clear statuses", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        IconAction(EsperGlyph.DONE_ALL, "Mark all watched", { pending = true })
+        IconAction(EsperGlyph.CLEAR_ALL, "Clear statuses", { pending = false }, tint = EsperColors.Muted)
     }
 }
 
@@ -648,10 +592,11 @@ private fun UnknownBrowseScreen(
                     Text(entry.file.displayName, style = MaterialTheme.typography.titleMedium)
                     Text(entry.file.mimeType ?: "Local video", color = EsperColors.Muted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onPlay(entry.file) }) { Text("Play") }
-                        OutlinedButton(onClick = { onSearch(entry) }, enabled = loadingKey != "file:${entry.file.id}") {
-                            if (loadingKey == "file:${entry.file.id}") CircularProgressIndicator()
-                            else Text("Find movie match")
+                        IconAction(EsperGlyph.PLAY, "Play", { onPlay(entry.file) })
+                        if (loadingKey == "file:${entry.file.id}") {
+                            CircularProgressIndicator(Modifier.size(28.dp))
+                        } else {
+                            IconAction(EsperGlyph.SEARCH, "Find movie match", { onSearch(entry) })
                         }
                     }
                     val key = "file:${entry.file.id}"

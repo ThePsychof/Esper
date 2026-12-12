@@ -410,6 +410,9 @@ Java_io_github_anilbeesetti_nextlib_media3ext_ffdecoder_FfmpegProgressiveMediaEx
         if (streamIndex < 0 && type == AVMEDIA_TYPE_AUDIO) streamIndex = static_cast<int>(i);
     }
     if (streamIndex < 0) { fail(env, "No seekable media track"); return; }
+    // Clear errors left behind by a read that was cancelled mid-way
+    d->io->error = 0;
+    d->io->eof_reached = 0;
     int64_t timestamp = av_rescale_q(timeUs + d->startUs, AV_TIME_BASE_Q,
                                     d->format->streams[streamIndex]->time_base);
     int result = av_seek_frame(d->format, streamIndex, timestamp, AVSEEK_FLAG_BACKWARD);

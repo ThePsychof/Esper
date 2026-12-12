@@ -54,6 +54,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -515,14 +517,22 @@ fun PlayerScreen(
     var screenFitMode by rememberSaveable(activeUri, playerSettings.defaultFitMode) {
         mutableStateOf(ScreenFitMode.fromKey(playerSettings.defaultFitMode))
     }
-    var videoZoom by rememberSaveable(activeUri, playerSettings.videoZoom) {
-        mutableFloatStateOf(playerSettings.videoZoom)
-    }
-    var videoHorizontalPosition by rememberSaveable(activeUri, playerSettings.videoHorizontalPosition) {
+    var videoZoom by rememberSaveable { mutableFloatStateOf(playerSettings.videoZoom) }
+    var videoHorizontalPosition by rememberSaveable {
         mutableFloatStateOf(playerSettings.videoHorizontalPosition)
     }
-    var videoVerticalPosition by rememberSaveable(activeUri, playerSettings.videoVerticalPosition) {
+    var videoVerticalPosition by rememberSaveable {
         mutableFloatStateOf(playerSettings.videoVerticalPosition)
+    }
+    LaunchedEffect(
+        activeUri,
+        playerSettings.videoZoom,
+        playerSettings.videoHorizontalPosition,
+        playerSettings.videoVerticalPosition,
+    ) {
+        videoZoom = playerSettings.videoZoom
+        videoHorizontalPosition = playerSettings.videoHorizontalPosition
+        videoVerticalPosition = playerSettings.videoVerticalPosition
     }
     var showMoreOptions by remember { mutableStateOf(false) }
     var showTracksMenu by remember { mutableStateOf(false) }
@@ -982,20 +992,18 @@ fun PlayerScreen(
                 viewModel.player.clearVideoSurfaceView(it)
                 if (videoSurfaceView === it) videoSurfaceView = null
             },
-            modifier = Modifier.width(surfaceWidth).height(surfaceHeight),
+            modifier = Modifier
+                .absoluteOffset {
+                    IntOffset(
+                        videoTransform.translationXPx.roundToInt(),
+                        videoTransform.translationYPx.roundToInt(),
+                    )
+                }
+                .requiredSize(
+                    width = surfaceWidth * videoTransform.scale,
+                    height = surfaceHeight * videoTransform.scale,
+                ),
         )
-        SideEffect {
-            videoSurfaceView?.let { surface ->
-                if (surface.scaleX != videoTransform.scale) surface.scaleX = videoTransform.scale
-                if (surface.scaleY != videoTransform.scale) surface.scaleY = videoTransform.scale
-                if (surface.translationX != videoTransform.translationXPx) {
-                    surface.translationX = videoTransform.translationXPx
-                }
-                if (surface.translationY != videoTransform.translationYPx) {
-                    surface.translationY = videoTransform.translationYPx
-                }
-            }
-        }
 
         if (!state.isExternalSubtitleActive) {
             EmbeddedSubtitles(
@@ -2605,7 +2613,7 @@ private fun PlayerControlsOverlay(
                     }
                 }
                 PlayerGlyphButton(EsperGlyph.VOLUME, "Audio tracks", onAudio)
-                TextButton(onClick = onSubtitles) { Text("CC", color = Color.White) }
+                PlayerGlyphButton(EsperGlyph.CAPTIONS, "Subtitles", onSubtitles)
                 if (playbackQueue.size > 1 || isTvEpisode) {
                     PlayerGlyphButton(EsperGlyph.QUEUE, "Playback queue", onOpenQueue)
                 }
@@ -2640,7 +2648,7 @@ private fun PlayerControlsOverlay(
                                 .setAspectRatio(android.util.Rational(16, 9)).build(),
                         )
                     }
-                }) { Text("PiP", color = Color.White, fontSize = 11.sp) }
+                }) { EsperIcon(EsperGlyph.PIP, null, Modifier.size(20.dp), Color.White) }
             }
         }
 
@@ -2941,16 +2949,19 @@ private fun PlayerTimeline(
                         val fraction = (x / width).coerceIn(0f, 1f)
                         onSeekTo((duration.toDouble() * fraction.toDouble()).roundToLong())
                     }
-                    seekToX(down.position.x)
-                    var pressed = true
-                    while (pressed) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        change.consume()
-                        seekToX(change.position.x)
-                        pressed = change.pressed
+                    try {
+                        seekToX(down.position.x)
+                        var pressed = true
+                        while (pressed) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            seekToX(change.position.x)
+                            pressed = change.pressed
+                        }
+                    } finally {
+                        onSeekFinished()
                     }
-                    onSeekFinished()
                 }
             }
             .semantics {

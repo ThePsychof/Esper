@@ -46,9 +46,12 @@ internal class FfmpegProgressiveMediaExtractor(
     private var started = false
     private var pendingSeekUs: Long? = null
     private var sampleScratch = ByteArray(0)
+    private var inputPosition = 0L
 
     override fun init(dataReader: DataReader, uri: Uri, responseHeaders: Map<String, List<String>>, position: Long, length: Long, output: ExtractorOutput) {
         reader = dataReader
+        // A reload reopens the source elsewhere, but FFmpeg still expects its old offset
+        if (handle != 0L) source.seek(inputPosition)
         if (handle == 0L) {
             val parsers = DefaultSubtitleParserFactory()
             val subtitleParsers = if (subtitleRenderingMode == SubtitleRenderingMode.MEDIA3) {
@@ -93,16 +96,22 @@ internal class FfmpegProgressiveMediaExtractor(
         tracks.clear(); formats.clear(); fonts.clear(); mimes.clear(); nalLengths.clear()
         started = false
         pendingSeekUs = null
+        inputPosition = 0L
     }
 
     private fun readInput(bytes: ByteArray, size: Int): Int {
         if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
-        return reader.read(bytes, 0, size)
+        val count = reader.read(bytes, 0, size)
+        if (count > 0) inputPosition += count
+        return count
     }
 
     private fun seekInput(position: Long): Long {
         if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
-        return if (position == -1L) source.length else source.seek(position)
+        if (position == -1L) return source.length
+        val result = source.seek(position)
+        inputPosition = position
+        return result
     }
 
     private fun onTrack(index: Int, mime: String, width: Int, height: Int, channels: Int, sampleRate: Int, pcmEncoding: Int, selectionFlags: Int, bitRate: Int, blockAlign: Int, extra: ByteArray, language: String?) {
