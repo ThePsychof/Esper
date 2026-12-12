@@ -218,7 +218,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            android.util.Log.w("EsperPlayer", "Playback error ${error.errorCodeName}", error)
             if (retryWithFfmpeg(error)) return
+            if (retryAutomatically(error)) return
             _state.value = _state.value.copy(
                 error = when (error.errorCode) {
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
@@ -983,7 +985,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         super.onCleared()
     }
 
+    private var autoRetryCount = 0
+    private var lastAutoRetryAt = 0L
+
+    private fun retryAutomatically(error: PlaybackException): Boolean {
+        when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> return false
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastAutoRetryAt > 30_000) autoRetryCount = 0
+        if (autoRetryCount >= 2) return false
+        autoRetryCount++
+        lastAutoRetryAt = now
+        val uri = currentUri
+        viewModelScope.launch {
+            delay(300)
+            if (currentUri == uri) retry()
+        }
+        return true
+    }
+
     private fun resetDecoderFallbacks() {
+        autoRetryCount = 0
         videoFallbackUsed = false
         audioFallbackUsed = false
         decoderManager.selectVideoDecoder(DecoderMode.AUTO)

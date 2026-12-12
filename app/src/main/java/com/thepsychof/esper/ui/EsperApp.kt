@@ -129,9 +129,6 @@ fun EsperApp(
                     onClick = {
                         pendingDelete = null
                         browseViewModel.deleteMedia(fileId)
-                        if (backStackEntry.value?.arguments?.getLong("mediaFileId") == fileId) {
-                            navController.popBackStack()
-                        }
                     },
                 ) { Text("Delete", color = EsperColors.Error) }
             },

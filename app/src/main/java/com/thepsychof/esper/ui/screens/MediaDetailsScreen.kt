@@ -35,6 +35,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,7 +78,22 @@ fun MediaDetailsScreen(
     val candidates by viewModel.candidates.collectAsStateWithLifecycle()
     val loadingKey by viewModel.loadingKey.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
-    val entry = entries.firstOrNull { it.file.id == mediaFileId }
+    var siblingIds by rememberSaveable(mediaFileId) { mutableStateOf(ArrayList<Long>()) }
+    var lastEntry by remember(mediaFileId) { mutableStateOf<BrowseEntry?>(null) }
+    val currentEntry = entries.firstOrNull { it.file.id == mediaFileId }
+        ?: entries.firstOrNull { it.file.id in siblingIds }
+    SideEffect {
+        if (currentEntry != null) {
+            lastEntry = currentEntry
+            currentEntry.show?.let { currentShow ->
+                siblingIds = ArrayList(
+                    entries.filter { it.show?.id == currentShow.id }.map { it.file.id },
+                )
+            }
+        }
+    }
+    val entry = currentEntry ?: lastEntry
+    val deleted = currentEntry == null
     if (entry == null) {
         Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             OutlinedButton(onClick = onBack) {
@@ -114,7 +131,7 @@ fun MediaDetailsScreen(
         show != null -> "show:${show.id}"
         else -> "file:${entry.file.id}"
     }
-    val canManuallyMatch = when {
+    val canManuallyMatch = !deleted && when {
         entry.movie != null -> entry.movie.tmdbId == null
         show != null -> show.tmdbId == null
         else -> false
@@ -146,7 +163,7 @@ fun MediaDetailsScreen(
                     EsperIcon(EsperGlyph.BACK, null, Modifier.size(18.dp), EsperColors.Text)
                     Text("Back")
                 }
-                Box(Modifier.align(Alignment.TopEnd).padding(14.dp)) {
+                if (!deleted) Box(Modifier.align(Alignment.TopEnd).padding(14.dp)) {
                     IconButton(
                         onClick = { menuOpen = true },
                         modifier = Modifier
@@ -252,7 +269,7 @@ fun MediaDetailsScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(onClick = { onPlay(entry.file) }) {
+                    Button(onClick = { onPlay(entry.file) }, enabled = !deleted) {
                         EsperIcon(EsperGlyph.PLAY, null, Modifier.size(18.dp), EsperColors.Background)
                         Text(if ((entry.status?.positionMs ?: 0) > 0 && entry.status?.isWatched != true) "Resume" else "Play")
                     }
@@ -306,6 +323,7 @@ fun MediaDetailsScreen(
                 }
                 Text(
                     when {
+                        deleted -> "Deleted from your phone"
                         entry.status?.isWatched == true -> "Finished"
                         entry.status != null -> "Continue watching · ${entry.status.positionMs / 60_000} min"
                         else -> "Not started"
