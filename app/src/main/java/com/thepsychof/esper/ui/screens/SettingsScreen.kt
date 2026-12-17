@@ -9,39 +9,45 @@ import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.Icon
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -74,107 +80,133 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) viewModel.exportDiary(uri)
     }
+    var openSection by rememberSaveable { mutableStateOf<String?>(null) }
+    fun toggle(id: String) {
+        openSection = if (openSection == id) null else id
+    }
 
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 20.dp))
-        Text("Your experience. Your data. Your call.", color = EsperColors.Muted)
+        Text(
+            "Settings",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.padding(top = 20.dp),
+        )
+        Text("Neon Cinema · Dark · Local-first", color = EsperColors.Muted)
         error?.let { StatusMessage(it, isError = true) }
         message?.let { StatusMessage(it, isError = false) }
 
-        SettingsGroup("Appearance", "Neon Cinema · Dark", initiallyExpanded = true) {
-            Text(
-                "Esper uses a near-black canvas, electric cyan highlights, and restrained violet accents. " +
-                    "Appearance is intentionally fixed in this build; no inactive theme controls are shown.",
-                color = EsperColors.Muted,
-                style = MaterialTheme.typography.bodyMedium,
+        SettingsSection(
+            glyph = EsperGlyph.LIBRARY,
+            title = "Library",
+            summary = "Selected folders only",
+            expanded = openSection == "library",
+            onToggle = { toggle("library") },
+        ) {
+            BodyText("Esper scans only folders you pick. Your files are never moved.")
+            ActionRow(
+                icon = { RowGlyph(EsperGlyph.LIBRARY) },
+                label = "Open Library",
+                onClick = onOpenLibrary,
             )
         }
-        SettingsGroup("Library & scanning", "Selected folders · local-only") {
-            Text(
-                "Esper scans only folders you selected with Android's document picker. Original files are never moved. " +
-                    "Scanning and folder management are available in your Library.",
-                color = EsperColors.Muted,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            OutlinedButton(onClick = onOpenLibrary) { Text("Open Library") }
+
+        SettingsSection(
+            glyph = EsperGlyph.MOVIE,
+            title = "Playback",
+            summary = "Speed, seek, gestures",
+            expanded = openSection == "playback",
+            onToggle = { toggle("playback") },
+        ) {
+            BodyText("Resume position is saved on this device.")
+            BodyText("Speed, seek step, gestures and more: open any video, then ⋮ → Player settings.")
         }
-        SettingsGroup("Playback", "Media3 · resume position") {
-            Text(
-                "Playback position is saved locally. Seeking, playback speed, and resume controls are available in the player.",
-                color = EsperColors.Muted,
-                style = MaterialTheme.typography.bodyMedium,
+
+        SettingsSection(
+            glyph = EsperGlyph.CAPTIONS,
+            title = "Subtitles & audio",
+            summary = "Chosen in the player",
+            expanded = openSection == "subtitles",
+            onToggle = { toggle("subtitles") },
+        ) {
+            BodyText("Esper remembers your audio language and any subtitle file you add. Automatic subtitle search is not available yet.")
+        }
+
+        SettingsSection(
+            glyph = EsperGlyph.TV,
+            title = "Metadata · TMDB",
+            summary = "Posters and details",
+            expanded = openSection == "tmdb",
+            onToggle = { toggle("tmdb") },
+        ) {
+            BodyText("Movies and shows use Esper's shared TMDB app. No key or account needed. TMDB provides no playback.")
+        }
+
+        SettingsSection(
+            glyph = EsperGlyph.SYNC,
+            title = "Trakt",
+            summary = "You choose what to upload",
+            expanded = openSection == "trakt",
+            onToggle = { toggle("trakt") },
+        ) {
+            BodyText("Connect your own Trakt account from Sync. Sign-in uses PKCE, credentials are encrypted on this device, and nothing syncs automatically.")
+            ActionRow(
+                icon = { RowGlyph(EsperGlyph.SYNC) },
+                label = "Open Sync",
+                onClick = onOpenSync,
             )
         }
-        SettingsGroup("Subtitles & audio", "Track controls in player") {
-            Text(
-                "Audio and subtitle tracks can be chosen in the player. Esper remembers your language choice " +
-                    "and any subtitle file you add. Subtitle files are not found automatically yet.",
-                color = EsperColors.Muted,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        SettingsGroup("Metadata · TMDB", "Shared Esper application") {
-            Text(
-                "Movies and TV shows use Esper's shared TMDB application for metadata, posters, and backdrops. " +
-                    "No personal API key or TMDB user account is required. TMDB does not provide playback.",
-                color = EsperColors.Muted,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        SettingsGroup("Trakt synchronization", "Connect from Sync · OAuth with PKCE") {
-            Text(
-                "Esper uses its shared public Trakt application. Connect your own Trakt account from Sync; " +
-                    "authentication uses PKCE and credentials are encrypted on this device.",
-                color = EsperColors.Muted,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                "Only the movie and episode viewings you select are submitted, and synchronization never runs automatically. " +
-                    "If Android cannot open the authorization callback directly, tap Return to Esper in your browser.",
-                color = EsperColors.Muted,
-                style = MaterialTheme.typography.bodySmall,
-            )
-            OutlinedButton(onClick = onOpenSync) { Text("Open Sync") }
-        }
-        SettingsGroup("Letterboxd diary", "Local export · no direct sync") {
-            Text(
-                "A public official write endpoint could not be verified. Esper does not scrape or upload to Letterboxd. " +
-                    "Export a local diary CSV to review and adapt yourself; it is not guaranteed to match a native import format.",
-                color = EsperColors.Muted,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            OutlinedButton(
+
+        SettingsSection(
+            glyph = EsperGlyph.DOWNLOAD,
+            title = "Letterboxd diary",
+            summary = "Local CSV export",
+            expanded = openSection == "letterboxd",
+            onToggle = { toggle("letterboxd") },
+        ) {
+            BodyText("Esper doesn't upload to Letterboxd. Export a CSV and adapt it yourself; it may not match their import format.")
+            ActionRow(
+                icon = { RowGlyph(EsperGlyph.DOWNLOAD) },
+                label = "Export movie diary CSV",
                 onClick = { exportPicker.launch("esper-letterboxd-diary.csv") },
-                modifier = Modifier.semantics { contentDescription = "Export completed movie diary as CSV" },
-            ) { Text("Export movie diary CSV") }
+                description = "Export completed movie diary as CSV",
+            )
         }
-        SettingsGroup("About Esper", "Local-first · private by design") {
-            Image(
-                painter = painterResource(R.drawable.esper_brand_logo),
-                contentDescription = "Esper logo",
-                modifier = Modifier.size(56.dp),
-                contentScale = ContentScale.Fit,
-            )
-            Text("Esper keeps your library and playback history on this device.", color = EsperColors.Muted)
-            Text(
-                "Version $versionName",
-                style = MaterialTheme.typography.labelMedium,
-                color = EsperColors.Text,
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("₿", style = MaterialTheme.typography.titleLarge, color = Color(0xFFF7931A))
-                Text(
-                    "Support Esper · Bitcoin only",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = EsperColors.Text,
+
+        SettingsSection(
+            glyph = EsperGlyph.SETTINGS,
+            title = "About Esper",
+            summary = "Version $versionName",
+            expanded = openSection == "about",
+            onToggle = { toggle("about") },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(
+                    painter = painterResource(R.drawable.esper_brand_logo),
+                    contentDescription = "Esper logo",
+                    modifier = Modifier.size(44.dp),
+                    contentScale = ContentScale.Fit,
                 )
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("Esper", style = MaterialTheme.typography.titleSmall, color = EsperColors.Text)
+                    Text(
+                        "Version $versionName",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EsperColors.Muted,
+                    )
+                }
             }
+            BodyText("Your library and history stay on this device.")
+
+            Text(
+                "Support Esper · Bitcoin only",
+                style = MaterialTheme.typography.titleSmall,
+                color = EsperColors.Text,
+                modifier = Modifier.padding(top = 4.dp),
+            )
             SelectionContainer {
                 Text(
                     DONATION_BTC_ADDRESS,
@@ -182,7 +214,16 @@ fun SettingsScreen(
                     color = EsperColors.Muted,
                 )
             }
-            OutlinedButton(
+            ActionRow(
+                icon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_donate),
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = Color(0xFFF7931A),
+                    )
+                },
+                label = "Donate with Bitcoin",
                 onClick = {
                     try {
                         context.startActivity(
@@ -192,31 +233,38 @@ fun SettingsScreen(
                         copyDonationAddress(context)
                     }
                 },
+            )
+            ActionRow(
+                icon = {
+                    Text("₿", style = MaterialTheme.typography.titleMedium, color = Color(0xFFF7931A))
+                },
+                label = "Copy address",
+                onClick = { copyDonationAddress(context) },
+            )
+
+            Row(
+                Modifier.padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_donate),
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 8.dp).size(18.dp),
-                    tint = EsperColors.Cyan,
+                Image(
+                    painter = painterResource(R.drawable.tmdb_logo),
+                    contentDescription = "TMDB logo",
+                    modifier = Modifier.size(width = 62.dp, height = 28.dp),
+                    contentScale = ContentScale.Fit,
                 )
-                Text("Donate with Bitcoin")
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = EsperColors.Muted,
+                    modifier = Modifier.weight(1f),
+                )
             }
-            OutlinedButton(onClick = { copyDonationAddress(context) }) { Text("Copy address") }
-            Image(
-                painter = painterResource(R.drawable.tmdb_logo),
-                contentDescription = "TMDB logo",
-                modifier = Modifier.size(width = 75.dp, height = 32.dp),
-                contentScale = ContentScale.Fit,
-            )
-            Text(
-                "This product uses the TMDB API but is not endorsed or certified by TMDB.",
-                style = MaterialTheme.typography.bodySmall,
-                color = EsperColors.Muted,
-            )
         }
+
         Text(
-            "Optional services are used only for the actions you initiate.",
-            modifier = Modifier.padding(top = 4.dp, bottom = 24.dp),
+            "Optional services run only when you start them.",
+            modifier = Modifier.padding(top = 2.dp, bottom = 24.dp),
             style = MaterialTheme.typography.labelSmall,
             color = EsperColors.Muted,
         )
@@ -224,42 +272,47 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsGroup(
+private fun SettingsSection(
+    glyph: EsperGlyph,
     title: String,
     summary: String,
-    initiallyExpanded: Boolean = false,
+    expanded: Boolean,
+    onToggle: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    var expanded by remember(title) { mutableStateOf(initiallyExpanded) }
     Card(
         modifier = Modifier.fillMaxWidth().animateContentSize(),
         colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
         shape = RoundedCornerShape(18.dp),
     ) {
         Column {
-            Column(
-                Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(16.dp),
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                androidx.compose.foundation.layout.Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape)
+                        .background(EsperColors.Cyan.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(title, style = MaterialTheme.typography.titleMedium, color = EsperColors.Text)
-                        Text(summary, style = MaterialTheme.typography.labelMedium, color = EsperColors.Muted)
-                    }
-                    EsperIcon(
-                        glyph = if (expanded) EsperGlyph.COLLAPSE else EsperGlyph.EXPAND,
-                        contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                        modifier = Modifier.size(22.dp),
-                        tint = EsperColors.Cyan,
-                    )
+                    EsperIcon(glyph, null, Modifier.size(22.dp), EsperColors.Cyan)
                 }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, color = EsperColors.Text)
+                    Text(summary, style = MaterialTheme.typography.labelMedium, color = EsperColors.Muted)
+                }
+                EsperIcon(
+                    glyph = if (expanded) EsperGlyph.COLLAPSE else EsperGlyph.EXPAND,
+                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                    modifier = Modifier.size(22.dp),
+                    tint = EsperColors.Muted,
+                )
             }
             if (expanded) {
                 Column(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Surface(
                         Modifier.fillMaxWidth().height(1.dp),
@@ -270,6 +323,39 @@ private fun SettingsGroup(
             }
         }
     }
+}
+
+@Composable
+private fun ActionRow(
+    icon: @Composable () -> Unit,
+    label: String,
+    onClick: () -> Unit,
+    description: String = label,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(EsperColors.SurfaceHigh)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .semantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { icon() }
+        Spacer(Modifier.width(12.dp))
+        Text(label, color = EsperColors.Text, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
+private fun RowGlyph(glyph: EsperGlyph) {
+    EsperIcon(glyph, null, Modifier.size(20.dp), EsperColors.Cyan)
+}
+
+@Composable
+private fun BodyText(text: String) {
+    Text(text, color = EsperColors.Muted, style = MaterialTheme.typography.bodyMedium)
 }
 
 private fun copyDonationAddress(context: Context) {

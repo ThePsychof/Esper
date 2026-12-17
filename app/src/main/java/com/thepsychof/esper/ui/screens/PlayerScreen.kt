@@ -152,6 +152,9 @@ import com.thepsychof.esper.ui.components.ArtworkImage
 import com.thepsychof.esper.ui.components.ArtworkRequest
 import com.thepsychof.esper.ui.components.ArtworkRequests
 import com.thepsychof.esper.ui.PlayerViewModel
+import com.thepsychof.esper.ui.TvPresentation
+import com.thepsychof.esper.ui.CastService
+import com.thepsychof.esper.ui.ScreenMirror
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.theme.EsperColors
@@ -546,6 +549,11 @@ fun PlayerScreen(
     var showInfoDialog by remember { mutableStateOf(false) }
     var showPartyDialog by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
+    var showCastDialog by remember { mutableStateOf(false) }
+    var tvOnlyMode by remember { mutableStateOf(false) }
+    val tvOnlyModeLatest by rememberUpdatedState(tvOnlyMode)
+    var tvConnected by remember { mutableStateOf(TvPresentation.findDisplay(context) != null) }
+    var tvPresentation by remember { mutableStateOf<TvPresentation?>(null) }
     val partyState by PartySession.state.collectAsStateWithLifecycle()
     var externalSubtitleError by remember { mutableStateOf<String?>(null) }
     var interactionRevision by remember { mutableIntStateOf(0) }
@@ -807,7 +815,7 @@ fun PlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 viewModel.persistPosition()
-                viewModel.player.pause()
+                if (!tvOnlyModeLatest) viewModel.player.pause()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -913,6 +921,64 @@ fun PlayerScreen(
         }
     }
 
+    DisposableEffect(context) {
+        val manager = context.getSystemService(Context.DISPLAY_SERVICE)
+            as android.hardware.display.DisplayManager
+        val listener = object : android.hardware.display.DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {
+                tvConnected = TvPresentation.findDisplay(context) != null
+            }
+            override fun onDisplayRemoved(displayId: Int) {
+                tvConnected = TvPresentation.findDisplay(context) != null
+            }
+            override fun onDisplayChanged(displayId: Int) {}
+        }
+        manager.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+        tvConnected = TvPresentation.findDisplay(context) != null
+        onDispose { manager.unregisterDisplayListener(listener) }
+    }
+    DisposableEffect(tvOnlyMode) {
+        if (tvOnlyMode) CastService.start(context)
+        onDispose { if (tvOnlyMode) CastService.stop(context) }
+    }
+    LaunchedEffect(tvPresentation, playerSettings) {
+        tvPresentation?.applySettings(playerSettings)
+    }
+    DisposableEffect(tvOnlyMode) {
+        if (!tvOnlyMode) return@DisposableEffect onDispose { }
+        val shown = TvPresentation.create(context)
+        if (shown == null) {
+            tvOnlyMode = false
+            gestureFeedback = GestureFeedback("No TV connected. Use Screen mirroring first")
+            return@DisposableEffect onDispose { }
+        }
+        shown.setOnDismissListener { tvOnlyMode = false }
+        tvPresentation = shown
+        viewModel.player.setVideoSurfaceView(shown.surfaceView)
+        onDispose {
+            tvPresentation = null
+            shown.setOnDismissListener(null)
+            shown.dismiss()
+        }
+    }
+    LaunchedEffect(tvPresentation, state.videoWidth, state.videoHeight, state.videoPixelRatio) {
+        if (state.videoWidth > 0 && state.videoHeight > 0) {
+            tvPresentation?.setAspect(
+                state.videoWidth.toFloat() * state.videoPixelRatio / state.videoHeight,
+            )
+        }
+    }
+    LaunchedEffect(tvPresentation, state.isExternalSubtitleActive) {
+        val tv = tvPresentation ?: return@LaunchedEffect
+        if (state.isExternalSubtitleActive) {
+            tv.setCues(emptyList())
+            viewModel.externalSubtitleText.collect { tv.setExternalText(it) }
+        } else {
+            tv.setExternalText(null)
+            viewModel.cues.collect { tv.setCues(it) }
+        }
+    }
+
     BackHandler {
         when {
             showMoreOptions || showTracksMenu -> {
@@ -987,7 +1053,7 @@ fun PlayerScreen(
                     viewModel.player.setVideoSurfaceView(it)
                 }
             },
-            update = { viewModel.player.setVideoSurfaceView(it) },
+            update = { if (!tvOnlyMode) viewModel.player.setVideoSurfaceView(it) },
             onRelease = {
                 viewModel.player.clearVideoSurfaceView(it)
                 if (videoSurfaceView === it) videoSurfaceView = null
@@ -1004,6 +1070,14 @@ fun PlayerScreen(
                     height = surfaceHeight * videoTransform.scale,
                 ),
         )
+
+        if (tvOnlyMode) {
+            Text(
+                "Playing on TV",
+                color = Color.White.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
 
         if (!state.isExternalSubtitleActive) {
             EmbeddedSubtitles(
@@ -1397,6 +1471,25 @@ fun PlayerScreen(
                 onOpenSleep = { showSleepDialog = true },
                 partyActive = partyState.role != PartySession.Role.NONE,
                 onOpenParty = { showPartyDialog = true },
+                castActive = tvOnlyMode,
+                castConnected = tvConnected,
+                onOpenCast = {
+                    markInteraction()
+                    if (!tvConnected) {
+                        ScreenMirror.open(context)
+                    } else if (tvOnlyMode) {
+                        tvOnlyMode = false
+                        gestureFeedback = GestureFeedback("Both screens")
+                    } else {
+                        tvOnlyMode = true
+                        gestureFeedback = GestureFeedback("TV only")
+                    }
+                },
+                onCastLongPress = {
+                    tvOnlyMode = false
+                    gestureFeedback = GestureFeedback("Disconnect in Smart View")
+                    ScreenMirror.open(context)
+                },
                 onScreenshot = {
                     markInteraction()
                     requestScreenshot()
@@ -1998,6 +2091,47 @@ fun PlayerScreen(
         )
     }
 
+    if (showCastDialog) {
+        AlertDialog(
+            onDismissRequest = { showCastDialog = false },
+            title = {
+                ApplyPlayerDialogSystemBars(true, activity)
+                Text("Screen mirroring")
+            },
+            containerColor = EsperColors.Surface,
+            titleContentColor = EsperColors.Text,
+            textContentColor = EsperColors.Text,
+            text = {
+                Column {
+                    TrackChoice(
+                        label = "Both screens (mirror)",
+                        selected = !tvOnlyMode,
+                        details = "Phone and TV show the same picture",
+                        onClick = {
+                            tvOnlyMode = false
+                            showCastDialog = false
+                            ScreenMirror.open(context)
+                        },
+                    )
+                    TrackChoice(
+                        label = "TV only",
+                        selected = tvOnlyMode,
+                        details = "Video plays on the TV, phone keeps the controls",
+                        onClick = {
+                            showCastDialog = false
+                            if (TvPresentation.findDisplay(context) != null) {
+                                tvOnlyMode = true
+                            } else {
+                                ScreenMirror.open(context)
+                            }
+                        },
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showCastDialog = false }) { Text("Close") } },
+        )
+    }
+
     if (showPartyDialog) {
         PartyChatDialog(activity = activity, onDismiss = { showPartyDialog = false })
     }
@@ -2560,6 +2694,10 @@ private fun PlayerControlsOverlay(
     onScreenshot: () -> Unit,
     partyActive: Boolean,
     onOpenParty: () -> Unit,
+    castActive: Boolean,
+    castConnected: Boolean,
+    onOpenCast: () -> Unit,
+    onCastLongPress: () -> Unit,
     loopLabel: String,
     sleepRemainingMs: Long?,
     onCycleLoop: () -> Unit,
@@ -2649,6 +2787,22 @@ private fun PlayerControlsOverlay(
                         )
                     }
                 }) { EsperIcon(EsperGlyph.PIP, null, Modifier.size(20.dp), Color.White) }
+
+                MxRoundButton(
+                    label = when {
+                        !castConnected -> "Screen mirroring. Tap to connect"
+                        castActive -> "Playing on TV only. Tap for both screens. Hold to disconnect"
+                        else -> "Mirroring both screens. Tap for TV only. Hold to disconnect"
+                    },
+                    onClick = onOpenCast,
+                    onLongClick = if (castConnected) onCastLongPress else null,
+                    highlighted = castConnected,
+                ) {
+                    EsperIcon(
+                        EsperGlyph.TV, null, Modifier.size(20.dp),
+                        if (castActive) EsperColors.Cyan else Color.White,
+                    )
+                }
             }
         }
 
@@ -2794,6 +2948,10 @@ private fun PlayerControlsOverlay(
                             )
                         },
                         onClick = { onMoreDismiss(); onOpenSleep(); onMoreInteraction() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Screen mirroring") },
+                        onClick = { onMoreDismiss(); ScreenMirror.open(context); onMoreInteraction() },
                     )
                     DropdownMenuItem(
                         text = { Text("Playback information") },

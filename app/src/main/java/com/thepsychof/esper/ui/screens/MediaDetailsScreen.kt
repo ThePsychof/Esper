@@ -55,6 +55,8 @@ import com.thepsychof.esper.data.episodeNumbers
 import com.thepsychof.esper.data.MediaFile
 import com.thepsychof.esper.data.WatchState
 import com.thepsychof.esper.ui.BrowseViewModel
+import com.thepsychof.esper.ui.QuickSyncViewModel
+import com.thepsychof.esper.data.TraktRatings
 import com.thepsychof.esper.ui.components.ArtworkImage
 import com.thepsychof.esper.ui.components.ArtworkRequests
 import com.thepsychof.esper.ui.components.TitleCardLayout
@@ -63,6 +65,7 @@ import com.thepsychof.esper.ui.components.EmptyCinemaState
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.components.MediaDeleteRequests
+import com.thepsychof.esper.ui.components.RatingButton
 import com.thepsychof.esper.ui.theme.EsperColors
 
 @Composable
@@ -138,6 +141,7 @@ fun MediaDetailsScreen(
     }
     var manualMetadataTitle by remember(entry.file.id) { mutableStateOf(title) }
     var menuOpen by remember { mutableStateOf(false) }
+    val quickSync: QuickSyncViewModel = viewModel()
 
     LazyColumn(modifier.fillMaxSize()) {
         item {
@@ -211,6 +215,17 @@ fun MediaDetailsScreen(
                             )
                         }
                         DropdownMenuItem(
+                            text = { Text(if (show != null) "Sync show to Trakt" else "Sync to Trakt") },
+                            onClick = {
+                                menuOpen = false
+                                if (show != null) {
+                                    quickSync.syncFiles(showEntries.map { it.file.id }.toSet(), includeShows = true)
+                                } else {
+                                    quickSync.syncFiles(setOf(entry.file.id), includeShows = false)
+                                }
+                            },
+                        )
+                        DropdownMenuItem(
                             text = {
                                 Text(
                                     if (show != null) "Delete this episode from phone" else "Delete from phone",
@@ -273,6 +288,12 @@ fun MediaDetailsScreen(
                         EsperIcon(EsperGlyph.PLAY, null, Modifier.size(18.dp), EsperColors.Background)
                         Text(if ((entry.status?.positionMs ?: 0) > 0 && entry.status?.isWatched != true) "Resume" else "Play")
                     }
+                    val ratingKey = when {
+                        show != null -> TraktRatings.showKey(show.id)
+                        entry.movie != null -> TraktRatings.movieKey(entry.file.id)
+                        else -> null
+                    }
+                    if (ratingKey != null) RatingButton(ratingKey, title)
                 }
                 if (canManuallyMatch) {
                     OutlinedTextField(
@@ -408,6 +429,7 @@ private fun EpisodeDetailRow(
 ) {
     val episode = entry.episode
     var menuOpen by remember { mutableStateOf(false) }
+    val quickSync: QuickSyncViewModel = viewModel()
     val watched = entry.status?.isWatched == true
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp)
@@ -475,6 +497,13 @@ private fun EpisodeDetailRow(
                                     if (watched) WatchState.NONE else WatchState.FINISHED,
                                 )
                             }
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Sync to Trakt") },
+                        onClick = {
+                            menuOpen = false
+                            quickSync.syncFiles(setOf(entry.file.id), includeShows = false)
                         },
                     )
                     DropdownMenuItem(

@@ -198,8 +198,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun onCues(cueGroup: CueGroup) {
             if (selectedExternalSubtitle != null) return
-            _cues.value = cueGroup.cues
-            val text = cueGroup.cues.mapNotNull { it.text?.toString() }
+            val shownCues = mergeStackedCues(cueGroup.cues)
+            _cues.value = shownCues
+            val text = shownCues.mapNotNull { it.text?.toString() }
                 .filter(String::isNotBlank)
                 .joinToString("\n")
                 .takeIf(String::isNotBlank)
@@ -829,6 +830,34 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
         }
+    }
+
+    /**
+     * Cues without an explicit position are all drawn at the same bottom spot, so two of them
+     * active at the same timestamp (overlapping entries, duplicated lines) print on top of each
+     * other. Merge them into one stacked cue and drop exact duplicates. Positioned cues
+     * (typeset signs) and bitmap cues stay untouched.
+     */
+    private fun mergeStackedCues(
+        cues: List<androidx.media3.common.text.Cue>,
+    ): List<androidx.media3.common.text.Cue> {
+        if (cues.size < 2) return cues
+        val stacked = cues.filter {
+            it.bitmap == null && !it.text.isNullOrBlank() &&
+                it.line == androidx.media3.common.text.Cue.DIMEN_UNSET &&
+                it.position == androidx.media3.common.text.Cue.DIMEN_UNSET
+        }
+        if (stacked.size < 2) return cues
+        val merged = android.text.SpannableStringBuilder()
+        val seen = HashSet<String>()
+        for (cue in stacked) {
+            val text = cue.text ?: continue
+            if (!seen.add(text.toString().trim())) continue
+            if (merged.length > 0) merged.append('\n')
+            merged.append(text)
+        }
+        val others = cues.filter { cue -> stacked.none { it === cue } }
+        return others + stacked.first().buildUpon().setText(merged).build()
     }
 
     private fun refreshTrackState() {

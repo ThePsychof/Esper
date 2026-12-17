@@ -54,6 +54,7 @@ import com.thepsychof.esper.data.seasonEpisodeIdentifier
 import com.thepsychof.esper.ui.AppRefreshViewModel
 import com.thepsychof.esper.ui.BrowseViewModel
 import com.thepsychof.esper.ui.PlaybackStatusViewModel
+import com.thepsychof.esper.ui.QuickSyncViewModel
 import com.thepsychof.esper.ui.components.ContentHeading
 import com.thepsychof.esper.ui.components.EmptyCinemaState
 import com.thepsychof.esper.ui.components.EsperGlyph
@@ -825,6 +826,21 @@ private fun EntryActionMenu(
             },
         )
     }
+    val quickSync: QuickSyncViewModel = viewModel()
+    DropdownMenuItem(
+        text = { Text(if (showLevel) "Sync show to Trakt" else "Sync to Trakt") },
+        onClick = {
+            dismiss()
+            if (showLevel && show != null) {
+                quickSync.syncFiles(
+                    viewModel.entries.value.filter { it.show?.id == show.id }.map { it.file.id }.toSet(),
+                    includeShows = true,
+                )
+            } else {
+                quickSync.syncFiles(setOf(entry.file.id), includeShows = false)
+            }
+        },
+    )
     if (!showLevel) {
         DropdownMenuItem(
             text = { Text("Delete from phone", color = EsperColors.Error) },

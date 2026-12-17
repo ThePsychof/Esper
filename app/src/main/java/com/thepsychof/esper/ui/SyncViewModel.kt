@@ -16,6 +16,7 @@ import com.thepsychof.esper.data.TraktAuthorizationGate
 import com.thepsychof.esper.data.TraktOAuthException
 import com.thepsychof.esper.data.TraktSyncOverview
 import com.thepsychof.esper.data.TraktSyncRepository
+import com.thepsychof.esper.data.TraktRatingSync
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -366,6 +367,19 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             _selectedEventIds.update { it intersect result.failedEventIds }
+            val ratingResult = try {
+                TraktRatingSync.push(
+                    getApplication(),
+                    database,
+                    BuildConfig.TRAKT_CLIENT_ID,
+                    oauth.validAccessToken() ?: accessToken,
+                    TraktRatingSync.keysForEvents(database, selected),
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                null
+            }
             _message.value = buildString {
                 append(
                     "${result.added} added · ${result.updated} updated · " +
@@ -373,6 +387,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
                         "${result.failed} failed.",
                 )
                 result.firstError?.let { append(" $it") }
+                ratingResult?.describe()?.let { append(" $it.") }
             }
         } catch (error: CancellationException) {
             throw error

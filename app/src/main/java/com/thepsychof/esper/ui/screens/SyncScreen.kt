@@ -58,6 +58,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.thepsychof.esper.data.TraktEventSyncState
+import com.thepsychof.esper.data.TraktRatings
+import com.thepsychof.esper.ui.components.RatingButton
 import com.thepsychof.esper.data.TraktWatchEventItem
 import com.thepsychof.esper.data.WatchTimestamp
 import com.thepsychof.esper.ui.SyncViewModel
@@ -538,6 +540,15 @@ private fun TraktWatchEventRow(
                     ) {
                         Text("Delete", color = EsperColors.Error)
                     }
+                    val ratingKey = when {
+                        item.episode != null -> TraktRatings.episodeKey(
+                            item.event.mediaFileId,
+                            item.event.episodeNumber ?: item.episode.episodeNumber,
+                        )
+                        item.movie != null -> TraktRatings.movieKey(item.event.mediaFileId)
+                        else -> null
+                    }
+                    if (ratingKey != null) RatingButton(ratingKey, item.title)
                 }
             }
             if (canSelect) {

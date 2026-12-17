@@ -440,6 +440,7 @@ private fun MainTopBar(
     onUpdateClick: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val mirrorContext = LocalContext.current
     Surface(color = EsperColors.Background, contentColor = EsperColors.Text) {
         Column(
             modifier = Modifier
@@ -565,6 +566,16 @@ private fun MainTopBar(
                             onClick = {
                                 expanded = false
                                 onOpenParty()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Screen mirroring") },
+                            leadingIcon = {
+                                EsperIcon(EsperGlyph.TV, null, Modifier.size(20.dp), EsperColors.Violet)
+                            },
+                            onClick = {
+                                expanded = false
+                                ScreenMirror.open(mirrorContext)
                             },
                         )
                     }

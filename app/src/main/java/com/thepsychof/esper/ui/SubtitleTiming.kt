@@ -51,7 +51,9 @@ internal object SubtitleTiming {
         if (subtitlePosition < 0) return null
         return cues.asSequence()
             .filter { subtitlePosition >= it.startMs && subtitlePosition < it.endMs }
-            .joinToString("\n") { it.text }
+            .map { it.text }
+            .distinct()
+            .joinToString("\n")
             .takeIf(String::isNotBlank)
     }
 
