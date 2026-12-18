@@ -257,7 +257,7 @@ fun PosterCard(
                 contentDescription = "$title poster",
                 modifier = Modifier.fillMaxSize(),
             )
-            AnimatedVisibility(
+            this@Column.AnimatedVisibility(
                 visible = watched,
                 enter = fadeIn(tween(200)) + scaleIn(
                     animationSpec = spring(dampingRatio = 0.6f),

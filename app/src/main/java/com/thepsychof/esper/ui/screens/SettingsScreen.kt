@@ -34,8 +34,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.thepsychof.esper.R
+import com.thepsychof.esper.data.SubDlSettings
 import com.thepsychof.esper.ui.SettingsViewModel
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
@@ -135,13 +138,16 @@ fun SettingsScreen(
         }
 
         SettingsSection(
-            glyph = EsperGlyph.TV,
-            title = "Metadata · TMDB",
-            summary = "Posters and details",
-            expanded = openSection == "tmdb",
-            onToggle = { toggle("tmdb") },
+            glyph = EsperGlyph.LOCK,
+            title = "API keys",
+            summary = "TMDB · SubDL",
+            expanded = openSection == "apikeys",
+            onToggle = { toggle("apikeys") },
         ) {
+            Text("TMDB", style = MaterialTheme.typography.titleSmall, color = EsperColors.Text)
             BodyText("Movies and shows use Esper's shared TMDB app. No key or account needed. TMDB provides no playback.")
+            Text("SubDL", style = MaterialTheme.typography.titleSmall, color = EsperColors.Text)
+            SubDlKeyEditor()
         }
 
         SettingsSection(
@@ -356,6 +362,57 @@ private fun RowGlyph(glyph: EsperGlyph) {
 @Composable
 private fun BodyText(text: String) {
     Text(text, color = EsperColors.Muted, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+private fun SubDlKeyEditor() {
+    val context = LocalContext.current
+    var savedKey by remember { mutableStateOf(SubDlSettings.readKey(context)) }
+    var keyInput by rememberSaveable { mutableStateOf(savedKey) }
+    BodyText(
+        "Esper uses SubDL for online subtitle search. Create a free account on subdl.com, open the API " +
+            "page of your account, copy your API key and paste it here. The key stays on this phone, " +
+            "and the free limits apply to you alone.",
+    )
+    TextButton(
+        onClick = {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://subdl.com/panel/api"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        },
+    ) { Text("Open subdl.com") }
+    OutlinedTextField(
+        value = keyInput,
+        onValueChange = { keyInput = it },
+        singleLine = true,
+        label = { Text("SubDL API key") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row {
+        TextButton(
+            enabled = keyInput.isNotBlank() && keyInput.trim() != savedKey,
+            onClick = {
+                val key = keyInput.trim()
+                SubDlSettings.saveKey(context, key)
+                savedKey = key
+            },
+        ) { Text("Save key") }
+        if (savedKey.isNotBlank()) {
+            TextButton(
+                onClick = {
+                    SubDlSettings.saveKey(context, "")
+                    savedKey = ""
+                    keyInput = ""
+                },
+            ) { Text("Remove key") }
+        }
+    }
+    if (savedKey.isNotBlank()) {
+        BodyText("A SubDL key is saved on this phone. Editing it here updates subtitle search too.")
+    }
 }
 
 private fun copyDonationAddress(context: Context) {

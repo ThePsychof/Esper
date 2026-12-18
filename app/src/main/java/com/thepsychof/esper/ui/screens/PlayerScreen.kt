@@ -2750,6 +2750,8 @@ private fun PlayerControlsOverlay(
     rotationLocked: Boolean,
     onRotateLock: () -> Unit,
     onScreenshot: () -> Unit,
+    voiceBoost: Boolean,
+    onToggleVoiceBoost: () -> Unit,
     partyActive: Boolean,
     onOpenParty: () -> Unit,
     castActive: Boolean,
