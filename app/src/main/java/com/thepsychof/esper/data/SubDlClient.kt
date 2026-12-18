@@ -100,6 +100,7 @@ class SubDlClient(private val apiKey: String) {
         item: OnlineSubtitle,
         season: Int?,
         episode: Int?,
+        mediaFileId: Long? = null,
     ): DownloadedSubtitle = withContext(Dispatchers.IO) {
         if (!item.downloadPath.startsWith("/subtitle/")) {
             throw IOException("SubDL returned an unexpected download link.")
@@ -111,7 +112,10 @@ class SubDlClient(private val apiKey: String) {
         val baseName = item.downloadPath.substringAfterLast('/').substringBeforeLast('.')
             .filter { it.isLetterOrDigit() || it == '-' }
             .ifBlank { System.currentTimeMillis().toString() }
-        val file = File(directory, "subdl-$baseName.$extension")
+        val file = File(
+            directory,
+            "subdl-${if (mediaFileId != null) "$mediaFileId-" else ""}$baseName.$extension",
+        )
         file.writeBytes(content)
         DownloadedSubtitle(
             uri = Uri.fromFile(file).toString(),

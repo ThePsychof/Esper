@@ -1827,6 +1827,7 @@ fun PlayerScreen(
             season = state.episodeInfo?.seasonNumber,
             episode = state.episodeInfo?.episodeNumber,
             activity = activity,
+            mediaFileId = activeMediaFileId,
             onSubtitleReady = { subtitleUri, mimeType, label ->
                 viewModel.addExternalSubtitle(subtitleUri, mimeType, label)
                 markInteraction()

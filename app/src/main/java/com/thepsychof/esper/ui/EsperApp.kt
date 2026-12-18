@@ -27,7 +27,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
@@ -75,6 +74,7 @@ import com.thepsychof.esper.ui.screens.BrowseSection
 import com.thepsychof.esper.ui.screens.LibraryScreen
 import com.thepsychof.esper.ui.screens.MediaBrowseScreen
 import com.thepsychof.esper.ui.screens.MediaDetailsScreen
+import com.thepsychof.esper.ui.screens.PlayerDialog
 import com.thepsychof.esper.ui.screens.PlayerScreen
 import com.thepsychof.esper.ui.screens.SettingsScreen
 import com.thepsychof.esper.ui.screens.SyncScreen
@@ -120,8 +120,8 @@ fun EsperApp(
             title = { Text("Delete this video from your phone?") },
             text = {
                 Text(
-                    "\"$name\" will be permanently deleted from storage. " +
-                        "Your watch history stays, and it can still be synced to Trakt.",
+                    "\"$name\" will be permanently deleted from storage, along with the subtitles " +
+                        "downloaded for it. Your watch history stays, and it can still be synced to Trakt.",
                 )
             },
             confirmButton = {

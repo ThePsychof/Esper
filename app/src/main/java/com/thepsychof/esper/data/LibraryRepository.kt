@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 
 internal data class FolderRemovalPlan(
     val mediaFileIds: Set<Long>,
@@ -86,10 +87,11 @@ class LibraryRepository(
             val folders = database.selectedFolderDao()
             val folder = folders.findById(folderId)
                 ?: return@withLock FolderRemovalResult(removed = false)
+            val removedFiles = database.mediaFileDao().getForFolder(folderId)
             val plan = database.withTransaction {
                 val cleanup = planFolderRemoval(
                     folderId = folderId,
-                    mediaFiles = database.mediaFileDao().getForFolder(folderId),
+                    mediaFiles = removedFiles,
                     episodes = database.episodeDao().getAll(),
                 )
                 folders.delete(folderId)
@@ -100,6 +102,7 @@ class LibraryRepository(
             }
             val permissionReleaseFailed = releasePersistedPermissionIfUnused(folder.treeUri)
             TmdbArtworkCache.get(context).removeForMediaFiles(plan.mediaFileIds)
+            removeDownloadedSubtitles(removedFiles)
             FolderRemovalResult(removed = true, permissionReleaseFailed = permissionReleaseFailed)
         }
     }
@@ -126,7 +129,47 @@ class LibraryRepository(
                 database.mediaFileDao().markUnavailable(mediaFileId)
                 database.playbackStatusDao().deleteForMedia(mediaFileId)
             }
+            removeDownloadedSubtitles(listOf(file))
             MediaDeletionResult.DELETED
+        }
+    }
+
+    /**
+     * Drops every trace of downloaded subtitles that belonged to the removed media files:
+     * the saved selection and delay preferences, the files tagged with the media id, and
+     * any leftover download in the online subtitle folder nothing points at anymore.
+     */
+    private fun removeDownloadedSubtitles(files: List<MediaFile>) {
+        if (files.isEmpty()) return
+        val appContext = context.applicationContext
+        val memory = appContext.getSharedPreferences("player_memory", Context.MODE_PRIVATE)
+        val memoryEditor = memory.edit()
+        val settingsEditor = appContext
+            .getSharedPreferences("esper_player_settings", Context.MODE_PRIVATE)
+            .edit()
+        val subtitleDirectory = File(appContext.filesDir, "online_subtitles")
+        files.forEach { file ->
+            memoryEditor.remove("subtitle:${file.contentUri}")
+            settingsEditor.remove("subtitle_delay_media_${file.id}")
+            subtitleDelayPreferenceKey(null, file.contentUri)?.let(settingsEditor::remove)
+            subtitleDirectory.listFiles()
+                ?.filter { it.name.startsWith("subdl-${file.id}-") }
+                ?.forEach { it.delete() }
+        }
+        memoryEditor.apply()
+        settingsEditor.apply()
+        deleteUnreferencedOnlineSubtitles(memory, subtitleDirectory)
+    }
+
+    private fun deleteUnreferencedOnlineSubtitles(memory: android.content.SharedPreferences, directory: File) {
+        val referenced = memory.all.values
+            .asSequence()
+            .filterIsInstance<String>()
+            .mapNotNull { value -> value.split('\n').firstOrNull() }
+            .mapNotNull { savedUri -> runCatching { Uri.parse(savedUri).path }.getOrNull() }
+            .toSet()
+        directory.listFiles()?.forEach { file ->
+            if (file.absolutePath !in referenced) file.delete()
         }
     }
 

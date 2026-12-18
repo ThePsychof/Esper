@@ -38,6 +38,7 @@ internal fun OnlineSubtitleDialog(
     season: Int?,
     episode: Int?,
     activity: Activity?,
+    mediaFileId: Long? = null,
     onSubtitleReady: (uri: String, mimeType: String, label: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -80,7 +81,7 @@ internal fun OnlineSubtitleDialog(
         message = null
         scope.launch {
             try {
-                val saved = SubDlClient(apiKey).download(context, item, season, episode)
+                val saved = SubDlClient(apiKey).download(context, item, season, episode, mediaFileId)
                 onSubtitleReady(saved.uri, saved.mimeType, "$languageLabel · ${item.release.take(60)}")
                 onDismiss()
             } catch (cancelled: CancellationException) {

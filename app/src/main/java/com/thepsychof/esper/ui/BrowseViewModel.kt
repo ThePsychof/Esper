@@ -115,7 +115,7 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteMedia(fileId: Long) = viewModelScope.launch {
         val text = try {
             when (library.deleteMediaFile(fileId)) {
-                MediaDeletionResult.DELETED -> "Video deleted from your phone. Watch history was kept."
+                MediaDeletionResult.DELETED -> "Video deleted from your phone, with its downloaded subtitles. Watch history was kept."
                 MediaDeletionResult.NOT_FOUND -> "This video is no longer in your library."
                 MediaDeletionResult.FAILED ->
                     "Esper couldn't delete this file. Remove its folder in Library and add it again, " +
