@@ -4,6 +4,22 @@ import android.graphics.Bitmap
 import android.util.Log
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -136,7 +152,19 @@ fun ArtworkImage(
     ) {
         val loadedBitmap = bitmap
         if (loadedBitmap == null) {
-            Box(Modifier.fillMaxSize().background(EsperColors.BackgroundElevated))
+            val pulse = rememberInfiniteTransition(label = "artPulse")
+            val pulseAlpha by pulse.animateFloat(
+                initialValue = 0.55f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+                label = "artAlpha",
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = pulseAlpha }
+                    .background(EsperColors.BackgroundElevated),
+            )
         } else {
             Crossfade(
                 targetState = loadedBitmap,
@@ -169,10 +197,25 @@ fun PosterCard(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        if (pressed) 0.95f else 1f,
+        spring(dampingRatio = 0.6f, stiffness = 500f),
+        label = "posterPress",
+    )
+    val animatedProgress by animateFloatAsState(
+        progress?.coerceIn(0f, 1f) ?: 0f,
+        tween(500),
+        label = "posterProgress",
+    )
     Column(
         modifier
             .widthPoster()
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
                 onClick = onClick,
                 onLongClick = menu?.let {
                     {
@@ -203,7 +246,7 @@ fun PosterCard(
                             drawRect(
                                 color = EsperColors.Cyan,
                                 topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - barHeight),
-                                size = androidx.compose.ui.geometry.Size(size.width * progress.coerceIn(0f, 1f), barHeight),
+                                size = androidx.compose.ui.geometry.Size(size.width * animatedProgress, barHeight),
                             )
                         }
                     } else Modifier
@@ -214,9 +257,17 @@ fun PosterCard(
                 contentDescription = "$title poster",
                 modifier = Modifier.fillMaxSize(),
             )
-            if (watched) {
+            AnimatedVisibility(
+                visible = watched,
+                enter = fadeIn(tween(200)) + scaleIn(
+                    animationSpec = spring(dampingRatio = 0.6f),
+                    initialScale = 0.5f,
+                ),
+                exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.5f),
+                modifier = Modifier.align(Alignment.TopEnd),
+            ) {
                 Surface(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    modifier = Modifier.padding(8.dp),
                     color = EsperColors.Background.copy(alpha = 0.78f),
                     shape = RoundedCornerShape(50),
                 ) {
@@ -408,14 +459,28 @@ fun IconAction(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val color = if (enabled) tint else EsperColors.Muted
+    val color by animateColorAsState(
+        if (enabled) tint else EsperColors.Muted,
+        tween(150),
+        label = "iconTint",
+    )
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        if (pressed) 0.88f else 1f,
+        spring(dampingRatio = 0.55f, stiffness = 600f),
+        label = "actionPress",
+    )
     Row(
         modifier
             .heightIn(min = 44.dp)
             .widthIn(min = 44.dp)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .clip(RoundedCornerShape(50))
             .background(EsperColors.SurfaceHigh)
             .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
                 enabled = enabled,
                 onClick = onClick,
                 onLongClick = {
@@ -452,7 +517,7 @@ fun SearchHeader(
         onQueryChange("")
         open = false
     }
-    Crossfade(targetState = searching, label = "search-header") { showField ->
+    Crossfade(targetState = searching, animationSpec = tween(200), label = "search-header") { showField ->
         if (showField) {
             OutlinedTextField(
                 value = query,

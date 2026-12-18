@@ -111,6 +111,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val memory = application.getSharedPreferences("player_memory", 0)
     private val _cues = MutableStateFlow<List<androidx.media3.common.text.Cue>>(emptyList())
     val cues = _cues.asStateFlow()
+    private val _voiceBoost = MutableStateFlow(memory.getBoolean("voice_boost", false))
+    val voiceBoost: StateFlow<Boolean> = _voiceBoost.asStateFlow()
+    private var voiceEqualizer: android.media.audiofx.Equalizer? = null
     private val playerSettingsRepository = PlayerSettingsRepository(application)
     private val _playerSettings = MutableStateFlow(playerSettingsRepository.read())
     private val dataSourceFactory = DefaultDataSource.Factory(application.applicationContext)
@@ -192,6 +195,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
+        override fun onAudioSessionIdChanged(audioSessionId: Int) = applyVoiceBoost()
+
         override fun onTracksChanged(tracks: Tracks) {
             refreshTrackState()
         }
@@ -240,6 +245,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         player.setHandleAudioBecomingNoisy(true)
         player.setPlaybackSpeed(_playerSettings.value.defaultSpeed)
         player.addListener(listener)
+        applyVoiceBoost()
         // Suspended until an A-B loop is actually set, so no idle wakeups.
         viewModelScope.launch {
             _state.map { it.loopStartMs to it.loopEndMs }
@@ -529,6 +535,35 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             player.pause()
             _state.value = _state.value.copy(sleepRemainingMs = null)
         }
+    }
+
+    fun setVoiceBoost(enabled: Boolean) {
+        _voiceBoost.value = enabled
+        memory.edit().putBoolean("voice_boost", enabled).apply()
+        applyVoiceBoost()
+    }
+
+    private fun applyVoiceBoost() {
+        voiceEqualizer?.release()
+        voiceEqualizer = null
+        val session = player.audioSessionId
+        if (!_voiceBoost.value || session == C.AUDIO_SESSION_ID_UNSET) return
+        voiceEqualizer = runCatching {
+            android.media.audiofx.Equalizer(0, session).apply {
+                val range = bandLevelRange
+                for (index in 0 until numberOfBands.toInt()) {
+                    val band = index.toShort()
+                    // Frequencies are in milliHertz, levels in millibels.
+                    val level = when (getCenterFreq(band)) {
+                        in 0..300_000 -> -400
+                        in 500_000..4_000_000 -> 500
+                        else -> 0
+                    }
+                    setBandLevel(band, level.coerceIn(range[0].toInt(), range[1].toInt()).toShort())
+                }
+                enabled = true
+            }
+        }.getOrNull()
     }
 
     fun cycleLoop() {
@@ -1007,6 +1042,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         sleepJob?.cancel()
         partyBridge.stop()
         player.removeListener(listener)
+        voiceEqualizer?.release()
         decoderManager.detach()
         player.release()
         synchronized(subtitleCacheFiles) {

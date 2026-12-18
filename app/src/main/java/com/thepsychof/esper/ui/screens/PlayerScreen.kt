@@ -26,6 +26,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -486,6 +497,7 @@ fun PlayerScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val playerSettings by viewModel.playerSettings.collectAsStateWithLifecycle()
+    val voiceBoost by viewModel.voiceBoost.collectAsStateWithLifecycle()
     val latestState by rememberUpdatedState(state)
     val screenshotScope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -549,6 +561,7 @@ fun PlayerScreen(
     var showInfoDialog by remember { mutableStateOf(false) }
     var showPartyDialog by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
+    var showOnlineSubtitles by remember { mutableStateOf(false) }
     var showCastDialog by remember { mutableStateOf(false) }
     var tvOnlyMode by remember { mutableStateOf(false) }
     val tvOnlyModeLatest by rememberUpdatedState(tvOnlyMode)
@@ -1321,8 +1334,8 @@ fun PlayerScreen(
 
         AnimatedVisibility(
             visible = controlsDisplayed,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
             modifier = Modifier.fillMaxSize()
                 .windowInsetsPadding(
                     WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
@@ -1487,8 +1500,15 @@ fun PlayerScreen(
                 },
                 onCastLongPress = {
                     tvOnlyMode = false
-                    gestureFeedback = GestureFeedback("Disconnect in Smart View")
-                    ScreenMirror.open(context)
+                    ScreenMirror.open(context, disconnect = true)
+                },
+                voiceBoost = voiceBoost,
+                onToggleVoiceBoost = {
+                    viewModel.setVoiceBoost(!voiceBoost)
+                    gestureFeedback = GestureFeedback(
+                        if (voiceBoost) "Voice boost off" else "Voice boost on",
+                    )
+                    markInteraction()
                 },
                 onScreenshot = {
                     markInteraction()
@@ -1583,11 +1603,17 @@ fun PlayerScreen(
 
         PartyToastOverlay()
 
-        gestureFeedback?.let { feedback ->
-            PlayerGestureOverlay(
-                feedback = feedback,
-                modifier = Modifier.fillMaxSize(),
-            )
+        var shownFeedback by remember { mutableStateOf<GestureFeedback?>(null) }
+        LaunchedEffect(gestureFeedback) {
+            gestureFeedback?.let { shownFeedback = it }
+        }
+        AnimatedVisibility(
+            visible = gestureFeedback != null,
+            enter = fadeIn(tween(90)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            shownFeedback?.let { PlayerGestureOverlay(feedback = it, modifier = Modifier.fillMaxSize()) }
         }
 
         state.unsupportedVideoFormat?.takeIf { !inPip }?.let { format ->
@@ -1636,7 +1662,14 @@ fun PlayerScreen(
             }
             Surface(
                 modifier = Modifier.align(Alignment.BottomStart)
-                    .padding(start = 16.dp, bottom = if (controlsDisplayed) 130.dp else 24.dp),
+                    .padding(
+                        start = 16.dp,
+                        bottom = animateDpAsState(
+                            if (controlsDisplayed) 130.dp else 24.dp,
+                            tween(220),
+                            label = "resumePad",
+                        ).value,
+                    ),
                 color = Color.Black.copy(alpha = 0.75f),
                 shape = RoundedCornerShape(12.dp),
             ) {
@@ -1650,11 +1683,11 @@ fun PlayerScreen(
         screenshotMessage?.let { message ->
             Surface(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(
-                    bottom = if (controlsDisplayed) {
-                        if (compact) 150.dp else 175.dp
-                    } else {
-                        24.dp
-                    },
+                    bottom = animateDpAsState(
+                        if (controlsDisplayed) { if (compact) 150.dp else 175.dp } else 24.dp,
+                        tween(220),
+                        label = "shotPad",
+                    ).value,
                 ),
                 color = EsperColors.Background.copy(alpha = 0.88f),
                 shape = RoundedCornerShape(14.dp),
@@ -1703,6 +1736,15 @@ fun PlayerScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("Add external subtitle file")
+                        }
+                        TextButton(
+                            onClick = {
+                                showTrackDialog = null
+                                showOnlineSubtitles = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Find subtitles online")
                         }
                         (externalSubtitleError ?: state.externalSubtitleError)?.let {
                             Text(it, color = EsperColors.Error, style = MaterialTheme.typography.bodySmall)
@@ -2132,6 +2174,21 @@ fun PlayerScreen(
         )
     }
 
+    if (showOnlineSubtitles) {
+        OnlineSubtitleDialog(
+            initialQuery = state.episodeInfo?.showTitle ?: state.mediaTitle
+                ?: activeTitle.substringBeforeLast('.').replace('.', ' ').replace('_', ' ').trim(),
+            season = state.episodeInfo?.seasonNumber,
+            episode = state.episodeInfo?.episodeNumber,
+            activity = activity,
+            onSubtitleReady = { subtitleUri, mimeType, label ->
+                viewModel.addExternalSubtitle(subtitleUri, mimeType, label)
+                markInteraction()
+            },
+            onDismiss = { showOnlineSubtitles = false },
+        )
+    }
+
     if (showPartyDialog) {
         PartyChatDialog(activity = activity, onDismiss = { showPartyDialog = false })
     }
@@ -2458,6 +2515,7 @@ private fun PlayerSubtitleOverlay(
         ).toDp()
     }
     val bottomPadding = maxOf(frameHeight * subtitlePosition, controlsClearance)
+    val animatedBottomPadding by animateDpAsState(bottomPadding, tween(200), label = "subPad")
     Box(Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -2469,7 +2527,7 @@ private fun PlayerSubtitleOverlay(
                 modifier = Modifier.padding(
                     start = 24.dp,
                     end = 24.dp,
-                    bottom = bottomPadding,
+                    bottom = animatedBottomPadding,
                 ),
                 color = subtitleBackgroundColor(settings.subtitleBackgroundColor)
                     .copy(alpha = settings.subtitleBackgroundOpacity),
@@ -2789,6 +2847,29 @@ private fun PlayerControlsOverlay(
                 }) { EsperIcon(EsperGlyph.PIP, null, Modifier.size(20.dp), Color.White) }
 
                 MxRoundButton(
+                    label = if (voiceBoost) "Voice boost on. Tap to turn off" else "Voice boost off. Tap to turn on",
+                    onClick = onToggleVoiceBoost,
+                    highlighted = voiceBoost,
+                ) {
+                    val barColor = if (voiceBoost) EsperColors.Cyan else Color.White
+                    Canvas(Modifier.size(20.dp)) {
+                        val heights = listOf(0.35f, 0.7f, 1f, 0.7f, 0.35f)
+                        val gap = size.width / heights.size
+                        heights.forEachIndexed { index, fraction ->
+                            val x = gap * (index + 0.5f)
+                            val half = size.height * fraction / 2f
+                            drawLine(
+                                color = barColor,
+                                start = Offset(x, size.height / 2f - half),
+                                end = Offset(x, size.height / 2f + half),
+                                strokeWidth = 2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                }
+
+                MxRoundButton(
                     label = when {
                         !castConnected -> "Screen mirroring. Tap to connect"
                         castActive -> "Playing on TV only. Tap for both screens. Hold to disconnect"
@@ -2904,10 +2985,22 @@ private fun PlayerControlsOverlay(
         }
 
 
-        if (moreExpanded) {
+        AnimatedVisibility(
+            visible = moreExpanded,
+            enter = fadeIn(tween(140)) + scaleIn(
+                tween(160),
+                initialScale = 0.92f,
+                transformOrigin = TransformOrigin(1f, 0f),
+            ),
+            exit = fadeOut(tween(110)) + scaleOut(
+                tween(110),
+                targetScale = 0.95f,
+                transformOrigin = TransformOrigin(1f, 0f),
+            ),
+            modifier = Modifier.align(Alignment.TopEnd).padding(end = 16.dp, top = 56.dp),
+        ) {
             Surface(
-                modifier = Modifier.align(Alignment.TopEnd)
-                    .padding(end = 16.dp, top = 56.dp)
+                modifier = Modifier
                     .widthIn(max = 300.dp)
                     .heightIn(max = if (compact) 250.dp else 380.dp),
                 color = EsperColors.Surface,
@@ -3014,12 +3107,23 @@ private fun MxRoundButton(
     content: @Composable () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        if (pressed) 0.86f else 1f,
+        spring(dampingRatio = 0.55f, stiffness = 600f),
+        label = "press",
+    )
     Box(
-        Modifier.size(40.dp).clip(CircleShape)
+        Modifier.size(40.dp)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .clip(CircleShape)
             .background(
                 if (highlighted) EsperColors.Cyan.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.45f),
             )
             .combinedClickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
                 onClick = onClick,
                 onLongClick = onLongClick?.let { action ->
                     {
@@ -3042,20 +3146,34 @@ internal fun PlayerAssetButton(
     iconSize: Dp = 32.dp,
     overlayText: String? = null,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        if (pressed) 0.86f else 1f,
+        spring(dampingRatio = 0.55f, stiffness = 600f),
+        label = "press",
+    )
     Box(
         modifier = Modifier
             .size(buttonSize)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .clip(CircleShape)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Image(
-            painter = painterResource(icon),
-            contentDescription = null,
-            modifier = Modifier.size(iconSize),
-            colorFilter = ColorFilter.tint(EsperColors.Text),
-        )
+        Crossfade(targetState = icon, animationSpec = tween(160), label = "icon") { current ->
+            Image(
+                painter = painterResource(current),
+                contentDescription = null,
+                modifier = Modifier.size(iconSize),
+                colorFilter = ColorFilter.tint(EsperColors.Text),
+            )
+        }
         overlayText?.let {
             Text(
                 it,
@@ -3070,11 +3188,23 @@ internal fun PlayerAssetButton(
 
 @Composable
 internal fun PlayerGlyphButton(glyph: EsperGlyph, label: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        if (pressed) 0.86f else 1f,
+        spring(dampingRatio = 0.55f, stiffness = 600f),
+        label = "press",
+    )
     Box(
         modifier = Modifier
             .size(48.dp)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .clip(CircleShape)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
@@ -3093,6 +3223,9 @@ private fun PlayerTimeline(
     modifier: Modifier = Modifier,
 ) {
     val enabled = duration > 0
+    var dragging by remember { mutableStateOf(false) }
+    val trackWidth by animateDpAsState(if (dragging) 5.dp else 2.dp, tween(120), label = "track")
+    val thumbRadius by animateDpAsState(if (dragging) 8.dp else 4.dp, tween(120), label = "thumb")
     Box(
         modifier
             .fillMaxWidth()
@@ -3102,9 +3235,11 @@ private fun PlayerTimeline(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
-                    val width = size.width.toFloat().coerceAtLeast(1f)
+                    dragging = true
+                    val inset = 8.dp.toPx()
+                    val width = (size.width.toFloat() - inset * 2).coerceAtLeast(1f)
                     fun seekToX(x: Float) {
-                        val fraction = (x / width).coerceIn(0f, 1f)
+                        val fraction = ((x - inset) / width).coerceIn(0f, 1f)
                         onSeekTo((duration.toDouble() * fraction.toDouble()).roundToLong())
                     }
                     try {
@@ -3118,6 +3253,7 @@ private fun PlayerTimeline(
                             pressed = change.pressed
                         }
                     } finally {
+                        dragging = false
                         onSeekFinished()
                     }
                 }
@@ -3142,7 +3278,7 @@ private fun PlayerTimeline(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val inset = 4.dp.toPx()
+            val inset = 8.dp.toPx()
             val centerY = size.height / 2f
             val startX = inset
             val endX = (size.width - inset).coerceAtLeast(startX)
@@ -3156,7 +3292,7 @@ private fun PlayerTimeline(
                 color = EsperColors.Text.copy(alpha = 0.38f),
                 start = Offset(startX, centerY),
                 end = Offset(endX, centerY),
-                strokeWidth = 2.dp.toPx(),
+                strokeWidth = trackWidth.toPx(),
                 cap = StrokeCap.Round,
             )
             if (fraction > 0f) {
@@ -3164,7 +3300,7 @@ private fun PlayerTimeline(
                     color = EsperColors.Cyan,
                     start = Offset(startX, centerY),
                     end = Offset(progressX, centerY),
-                    strokeWidth = 2.dp.toPx(),
+                    strokeWidth = trackWidth.toPx(),
                     cap = StrokeCap.Round,
                 )
             }
@@ -3180,7 +3316,7 @@ private fun PlayerTimeline(
             }
             drawCircle(
                 color = EsperColors.Text,
-                radius = 4.dp.toPx(),
+                radius = thumbRadius.toPx(),
                 center = Offset(progressX, centerY),
             )
         }
@@ -3188,7 +3324,7 @@ private fun PlayerTimeline(
 }
 
 @Composable
-private fun TrackChoice(
+internal fun TrackChoice(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -3374,6 +3510,12 @@ private fun EmbeddedSubtitles(
     inPip: Boolean,
 ) {
     val cues by cueFlow.collectAsStateWithLifecycle()
+    val bottomFraction by animateFloatAsState(
+        if (controlsDisplayed) maxOf(settings.subtitleVerticalPosition, 0.3f)
+        else settings.subtitleVerticalPosition,
+        tween(200),
+        label = "subFraction",
+    )
     if (bounds == null) return
     val left = bounds.leftPx.coerceAtLeast(0f)
     val top = bounds.topPx.coerceAtLeast(0f)
@@ -3413,10 +3555,7 @@ private fun EmbeddedSubtitles(
                 } else {
                     view.setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, settings.subtitleFontSizeSp)
                 }
-                view.setBottomPaddingFraction(
-                    if (controlsDisplayed) maxOf(settings.subtitleVerticalPosition, 0.3f)
-                    else settings.subtitleVerticalPosition,
-                )
+                view.setBottomPaddingFraction(bottomFraction)
                 view.setCues(cues)
             },
         )
