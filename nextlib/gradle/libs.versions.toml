@@ -9,7 +9,6 @@ googleErrorProne = "2.51.0"
 androidxAnnotation = "1.11.0"
 cmake = "3.22.1"
 ndk = "25.2.9519653"
-mavenPublish = "0.37.0"
 
 [libraries]
 androidx-annotation = { group = "androidx.annotation", name = "annotation", version.ref = "androidxAnnotation" }
@@ -23,4 +22,3 @@ junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]
 androidLibrary = { id = "com.android.library", version.ref = "agp" }
-mavenPublish = { id = "com.vanniktech.maven.publish", version.ref = "mavenPublish" }
