@@ -115,7 +115,7 @@ fun EsperApp(
         onDispose { MediaDeleteRequests.handler = { _, _ -> } }
     }
     pendingDelete?.let { (fileId, name) ->
-        AlertDialog(
+        PlayerDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Delete this video from your phone?") },
             text = {
@@ -201,7 +201,7 @@ fun EsperApp(
             "://" in trimmedUrl -> null
             else -> "https://$trimmedUrl"
         }?.takeIf { !Uri.parse(it).host.isNullOrBlank() }
-        AlertDialog(
+        PlayerDialog(
             onDismissRequest = { showNetworkDialog = false },
             title = { Text("Network stream") },
             text = {

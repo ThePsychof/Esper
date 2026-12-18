@@ -48,6 +48,9 @@ import com.thepsychof.esper.party.PartySession
 import com.thepsychof.esper.ui.theme.EsperColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 
 @Composable
 fun WatchPartyScreen(onChooseVideo: () -> Unit, modifier: Modifier = Modifier) {
@@ -206,7 +209,7 @@ fun WatchPartyScreen(onChooseVideo: () -> Unit, modifier: Modifier = Modifier) {
     }
 
     joinTarget?.let { room ->
-        AlertDialog(
+        PlayerDialog(
             onDismissRequest = { joinTarget = null },
             containerColor = EsperColors.Surface,
             titleContentColor = EsperColors.Text,
@@ -250,14 +253,25 @@ internal fun PartyToastOverlay() {
             Modifier.fillMaxSize().padding(top = 72.dp, start = 16.dp, end = 16.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
-            Surface(color = Color.Black.copy(alpha = 0.75f), shape = RoundedCornerShape(12.dp)) {
-                Text(
-                    "${notice.name}: ${notice.text}",
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                )
+            Surface(
+                color = Color.Black.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(50),
+                border = androidx.compose.foundation.BorderStroke(1.dp, EsperColors.Cyan.copy(alpha = 0.35f)),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(notice.name, color = EsperColors.Cyan, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(
+                        notice.text,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
             }
         }
     }
@@ -267,31 +281,30 @@ internal fun PartyToastOverlay() {
 internal fun PartyChatDialog(activity: Activity?, onDismiss: () -> Unit) {
     val state by PartySession.state.collectAsStateWithLifecycle()
     var text by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = EsperColors.Surface,
-        titleContentColor = EsperColors.Text,
-        textContentColor = EsperColors.Text,
-        title = {
-            ApplyPlayerDialogSystemBars(true, activity)
-            Text("Party · ${state.roomName}")
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${state.members.size} watching", color = EsperColors.Muted, style = MaterialTheme.typography.bodySmall)
-                Column(Modifier.fillMaxWidth().heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
-                    if (state.chat.isEmpty()) Text("No messages yet.", color = EsperColors.Muted)
-                    state.chat.takeLast(30).forEach { Text("${it.name}: ${it.text}") }
-                }
-                Row {
+    val messages = state.chat.takeLast(30)
+    val scroll = rememberScrollState()
+    LaunchedEffect(messages.size) { scroll.animateScrollTo(scroll.maxValue) }
+    PlayerPanel(
+        title = state.roomName,
+        subtitle = "${state.members.size} watching",
+        activity = activity,
+        scrollable = false,
+        onDismiss = onDismiss,
+        footer = {
+            Column(
+                Modifier.padding(horizontal = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     listOf("😂", "😮", "😢", "👏", "❤️", "🔥").forEach { emoji ->
-                        Text(
-                            emoji,
-                            fontSize = 22.sp,
-                            modifier = Modifier
-                                .clickable { PartySession.sendReaction(emoji) }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                        )
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(EsperColors.SurfaceHigh)
+                                .clickable { PartySession.sendReaction(emoji) },
+                            contentAlignment = Alignment.Center,
+                        ) { Text(emoji, fontSize = 22.sp) }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -300,6 +313,7 @@ internal fun PartyChatDialog(activity: Activity?, onDismiss: () -> Unit) {
                         onValueChange = { text = it.take(500) },
                         singleLine = true,
                         placeholder = { Text("Message") },
+                        shape = RoundedCornerShape(50),
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(
@@ -312,6 +326,30 @@ internal fun PartyChatDialog(activity: Activity?, onDismiss: () -> Unit) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+    ) {
+        Column(
+            Modifier.weight(1f, fill = false).heightIn(min = 96.dp).verticalScroll(scroll),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (messages.isEmpty()) {
+                Text("No messages yet. Send a reaction or say hi.", color = EsperColors.Muted)
+            }
+            messages.forEach { message ->
+                Column(
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(EsperColors.SurfaceHigh.copy(alpha = 0.6f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        message.name,
+                        color = EsperColors.Cyan,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(message.text, color = EsperColors.Text)
+                }
+            }
+        }
+    }
 }

@@ -562,7 +562,6 @@ fun PlayerScreen(
     var showPartyDialog by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showOnlineSubtitles by remember { mutableStateOf(false) }
-    var showCastDialog by remember { mutableStateOf(false) }
     var tvOnlyMode by remember { mutableStateOf(false) }
     val tvOnlyModeLatest by rememberUpdatedState(tvOnlyMode)
     var tvConnected by remember { mutableStateOf(TvPresentation.findDisplay(context) != null) }
@@ -1705,384 +1704,102 @@ fun PlayerScreen(
     showTrackDialog?.let { dialog ->
         val trackType = if (dialog == TrackDialog.AUDIO) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
         val tracks = remember(state.trackRevision, trackType) { viewModel.tracks(trackType) }
-        AlertDialog(
-            onDismissRequest = { showTrackDialog = null },
-            title = {
-                ApplyPlayerDialogSystemBars(true, activity)
-                Text(if (dialog == TrackDialog.AUDIO) "Audio tracks" else "Subtitles")
+        TracksPanel(
+            audio = dialog == TrackDialog.AUDIO,
+            activity = activity,
+            tracks = tracks,
+            label = { it.label },
+            details = { it.details },
+            isSelected = { viewModel.isTrackSelected(it) },
+            onSelect = {
+                viewModel.selectTrack(it)
+                showTrackDialog = null
             },
-            containerColor = EsperColors.Surface,
-            titleContentColor = EsperColors.Text,
-            textContentColor = EsperColors.Text,
-            text = {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (dialog == TrackDialog.SUBTITLES) {
-                        TrackChoice(
-                            label = "Subtitles off",
-                            selected = tracks.none(viewModel::isTrackSelected),
-                            onClick = {
-                                viewModel.disableTrackType(C.TRACK_TYPE_TEXT)
-                                showTrackDialog = null
-                            },
-                        )
-                        TextButton(
-                            onClick = {
-                                showTrackDialog = null
-                                subtitlePicker.launch(arrayOf("text/*", "application/*"))
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Add external subtitle file")
-                        }
-                        TextButton(
-                            onClick = {
-                                showTrackDialog = null
-                                showOnlineSubtitles = true
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Find subtitles online")
-                        }
-                        (externalSubtitleError ?: state.externalSubtitleError)?.let {
-                            Text(it, color = EsperColors.Error, style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (state.externalSubtitleDelaySupported) {
-                            Text(
-                                "Delay ${state.subtitleDelayMs} ms",
-                                color = EsperColors.Text,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                            Slider(
-                                value = state.subtitleDelayMs.toFloat(),
-                                onValueChange = { value ->
-                                    viewModel.updateSubtitleDelay((value / 250f).roundToInt() * 250)
-                                },
-                                onValueChangeFinished = viewModel::persistSubtitleDelay,
-                                valueRange = -10_000f..10_000f,
-                                steps = 79,
-                                colors = playerSliderColors(),
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                TextButton(
-                                    onClick = {
-                                        viewModel.setSubtitleDelay(state.subtitleDelayMs - 250)
-                                    },
-                                ) { Text("−250 ms") }
-                                TextButton(onClick = { viewModel.setSubtitleDelay(0) }) { Text("Reset") }
-                                TextButton(
-                                    onClick = {
-                                        viewModel.setSubtitleDelay(state.subtitleDelayMs + 250)
-                                    },
-                                ) { Text("+250 ms") }
-                            }
-                        } else {
-                            Text(
-                                "Subtitle delay is available for selected external SRT and WebVTT tracks.",
-                                color = EsperColors.Muted,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                    if (tracks.isEmpty()) {
-                        Text(
-                            if (dialog == TrackDialog.AUDIO) "No selectable audio tracks are available."
-                            else "No embedded subtitle tracks are available.",
-                            color = EsperColors.Muted,
-                        )
-                    }
-                    tracks.forEach { track ->
-                        TrackChoice(
-                            label = track.label,
-                            selected = viewModel.isTrackSelected(track),
-                            onClick = {
-                                viewModel.selectTrack(track)
-                                showTrackDialog = null
-                            },
-                            details = track.details,
-                        )
-                    }
-                }
+            subtitlesOff = tracks.none(viewModel::isTrackSelected),
+            onSubtitlesOff = {
+                viewModel.disableTrackType(C.TRACK_TYPE_TEXT)
+                showTrackDialog = null
             },
-            confirmButton = {
-                TextButton(onClick = { showTrackDialog = null }) { Text("Done") }
+            onAddFile = {
+                showTrackDialog = null
+                subtitlePicker.launch(arrayOf("text/*", "application/*"))
             },
+            onFindOnline = {
+                showTrackDialog = null
+                showOnlineSubtitles = true
+            },
+            errorText = externalSubtitleError ?: state.externalSubtitleError,
+            delayMs = state.subtitleDelayMs,
+            delaySupported = state.externalSubtitleDelaySupported,
+            onDelayChange = { viewModel.updateSubtitleDelay(it) },
+            onDelayCommit = { viewModel.persistSubtitleDelay() },
+            onDelaySet = { viewModel.setSubtitleDelay(it) },
+            settings = playerSettings,
+            onUpdateSettings = viewModel::updatePlayerSettings,
+            onDismiss = { showTrackDialog = null },
         )
     }
 
     if (showSpeedDialog) {
-        AlertDialog(
-            onDismissRequest = { showSpeedDialog = false },
-            title = {
-                ApplyPlayerDialogSystemBars(true, activity)
-                Text("Playback speed")
-            },
-            containerColor = EsperColors.Surface,
-            titleContentColor = EsperColors.Text,
-            textContentColor = EsperColors.Text,
-            text = {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                ) {
-                    playbackSpeeds.forEach { speed ->
-                        TrackChoice(
-                            label = "${speed}×",
-                            selected = state.playbackSpeed == speed,
-                            onClick = {
-                                viewModel.chooseSpeed(speed)
-                                showSpeedDialog = false
-                            },
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSpeedDialog = false }) { Text("Done") }
-            },
+        SpeedPanel(
+            speed = state.playbackSpeed,
+            activity = activity,
+            onChange = { viewModel.setPlaybackSpeed(it) },
+            onCommit = { viewModel.chooseSpeed(it) },
+            onDismiss = { showSpeedDialog = false },
         )
     }
 
-
     if (showVideoAdjustmentDialog) {
-        AlertDialog(
-            onDismissRequest = {
+        FramePanel(
+            activity = activity,
+            fitMode = screenFitMode,
+            onFitMode = { next ->
+                screenFitMode = next
+                viewModel.updatePlayerSettings { it.copy(defaultFitMode = next.key) }
+                gestureFeedback = GestureFeedback(next.label)
+            },
+            zoom = videoZoom,
+            horizontal = videoHorizontalPosition,
+            vertical = videoVerticalPosition,
+            onZoom = { videoZoom = it },
+            onPosition = { h, v ->
+                videoHorizontalPosition = h
+                videoVerticalPosition = v
+            },
+            onCommit = ::persistVideoAdjustment,
+            onReset = ::resetVideoAdjustment,
+            onDismiss = {
                 persistVideoAdjustment()
                 showVideoAdjustmentDialog = false
                 markInteraction()
-            },
-            title = {
-                ApplyPlayerDialogSystemBars(true, activity)
-                Text("Video size and position")
-            },
-            containerColor = EsperColors.Surface,
-            titleContentColor = EsperColors.Text,
-            textContentColor = EsperColors.Text,
-            text = {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        "Zoom · ${"%.0f".format(videoZoom * 100f)}%",
-                        color = EsperColors.Muted,
-                    )
-                    Slider(
-                        value = videoZoom,
-                        onValueChange = { videoZoom = it },
-                        onValueChangeFinished = ::persistVideoAdjustment,
-                        valueRange = 0.5f..3f,
-                        colors = playerSliderColors(),
-                    )
-                    Text(
-                        "Horizontal position · ${(videoHorizontalPosition * 100).roundToInt()}%",
-                        color = EsperColors.Muted,
-                    )
-                    Slider(
-                        value = videoHorizontalPosition,
-                        onValueChange = { videoHorizontalPosition = it },
-                        onValueChangeFinished = ::persistVideoAdjustment,
-                        valueRange = -1f..1f,
-                        colors = playerSliderColors(),
-                    )
-                    Text(
-                        "Vertical position · ${(videoVerticalPosition * 100).roundToInt()}%",
-                        color = EsperColors.Muted,
-                    )
-                    Slider(
-                        value = videoVerticalPosition,
-                        onValueChange = { videoVerticalPosition = it },
-                        onValueChangeFinished = ::persistVideoAdjustment,
-                        valueRange = -1f..1f,
-                        colors = playerSliderColors(),
-                    )
-                    Text(
-                        "Position limits keep part of the picture visible. Adjustments affect the video only.",
-                        color = EsperColors.Muted,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            },
-            confirmButton = {
-                Row {
-                    TextButton(onClick = ::resetVideoAdjustment) { Text("Reset") }
-                    TextButton(
-                        onClick = {
-                            persistVideoAdjustment()
-                            showVideoAdjustmentDialog = false
-                            markInteraction()
-                        },
-                    ) { Text("Done") }
-                }
-            },
-        )
-    }
-
-    if (showSubtitleStyleDialog) {
-        AlertDialog(
-            onDismissRequest = { showSubtitleStyleDialog = false },
-            title = {
-                ApplyPlayerDialogSystemBars(true, activity)
-                Text("Subtitle appearance")
-            },
-            containerColor = EsperColors.Surface,
-            titleContentColor = EsperColors.Text,
-            textContentColor = EsperColors.Text,
-            text = {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        "Font size · ${playerSettings.subtitleFontSizeSp.roundToInt()} sp",
-                        color = EsperColors.Muted,
-                    )
-                    Slider(
-                        value = playerSettings.subtitleFontSizeSp,
-                        onValueChange = { size ->
-                            viewModel.updatePlayerSettings { it.copy(subtitleFontSizeSp = size) }
-                        },
-                        valueRange = 14f..42f,
-                        colors = playerSliderColors(),
-                    )
-                    SettingsChoiceRow(
-                        title = "Font family",
-                        options = listOf(
-                            "default" to "Default",
-                            "sans_serif" to "Sans",
-                            "serif" to "Serif",
-                            "monospace" to "Mono",
-                        ),
-                        selected = playerSettings.subtitleFontFamily,
-                        onSelect = { family ->
-                            viewModel.updatePlayerSettings { it.copy(subtitleFontFamily = family) }
-                        },
-                    )
-                    SettingsChoiceRow(
-                        title = "Text color",
-                        options = listOf(
-                            "white" to "White",
-                            "yellow" to "Yellow",
-                            "cyan" to "Cyan",
-                            "red" to "Red",
-                            "green" to "Green",
-                        ),
-                        selected = playerSettings.subtitleTextColor,
-                        onSelect = { color ->
-                            viewModel.updatePlayerSettings { it.copy(subtitleTextColor = color) }
-                        },
-                    )
-                    SettingsChoiceRow(
-                        title = "Background color",
-                        options = listOf(
-                            "black" to "Black",
-                            "charcoal" to "Charcoal",
-                            "navy" to "Navy",
-                            "purple" to "Purple",
-                        ),
-                        selected = playerSettings.subtitleBackgroundColor,
-                        onSelect = { color ->
-                            viewModel.updatePlayerSettings { it.copy(subtitleBackgroundColor = color) }
-                        },
-                    )
-                    Text(
-                        "Background opacity · ${(playerSettings.subtitleBackgroundOpacity * 100).roundToInt()}%",
-                        color = EsperColors.Muted,
-                    )
-                    Slider(
-                        value = playerSettings.subtitleBackgroundOpacity,
-                        onValueChange = { value ->
-                            viewModel.updatePlayerSettings { it.copy(subtitleBackgroundOpacity = value) }
-                        },
-                        valueRange = 0f..1f,
-                        colors = playerSliderColors(),
-                    )
-                    Text(
-                        "Text outline · ${playerSettings.subtitleOutlineWidthDp.roundToInt()} dp",
-                        color = EsperColors.Muted,
-                    )
-                    Slider(
-                        value = playerSettings.subtitleOutlineWidthDp,
-                        onValueChange = { width ->
-                            viewModel.updatePlayerSettings { it.copy(subtitleOutlineWidthDp = width) }
-                        },
-                        valueRange = 0f..4f,
-                        colors = playerSliderColors(),
-                    )
-                    SettingsChoiceRow(
-                        title = "Outline color",
-                        options = listOf("black" to "Black", "white" to "White", "yellow" to "Yellow"),
-                        selected = playerSettings.subtitleOutlineColor,
-                        onSelect = { color ->
-                            viewModel.updatePlayerSettings { it.copy(subtitleOutlineColor = color) }
-                        },
-                    )
-                    SettingsToggleRow(
-                        "Text shadow",
-                        playerSettings.subtitleShadowEnabled,
-                    ) { enabled ->
-                        viewModel.updatePlayerSettings { it.copy(subtitleShadowEnabled = enabled) }
-                    }
-                    Text(
-                        "Vertical position · ${(playerSettings.subtitleVerticalPosition * 100).roundToInt()}%",
-                        color = EsperColors.Muted,
-                    )
-                    Slider(
-                        value = playerSettings.subtitleVerticalPosition,
-                        onValueChange = { value ->
-                            viewModel.updatePlayerSettings { it.copy(subtitleVerticalPosition = value) }
-                        },
-                        valueRange = 0.05f..0.45f,
-                        colors = playerSliderColors(),
-                    )
-                    SettingsToggleRow(
-                        "Enable subtitles by default",
-                        playerSettings.subtitlesEnabledByDefault,
-                    ) { enabled ->
-                        viewModel.updatePlayerSettings { it.copy(subtitlesEnabledByDefault = enabled) }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSubtitleStyleDialog = false }) { Text("Done") }
             },
         )
     }
 
     if (showPlayerSettingsDialog) {
-        AlertDialog(
-            onDismissRequest = { showPlayerSettingsDialog = false },
-            title = {
-                ApplyPlayerDialogSystemBars(true, activity)
-                Text("Player settings")
-            },
-            containerColor = EsperColors.Surface,
-            titleContentColor = EsperColors.Text,
-            textContentColor = EsperColors.Text,
-            text = {
-                PlayerSettingsPanel(
-                    settings = playerSettings,
-                    onUpdate = viewModel::updatePlayerSettings,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showPlayerSettingsDialog = false }) { Text("Done") }
-            },
-        )
+        PlayerPanel(
+            title = "Player settings",
+            subtitle = "Applies to every video",
+            activity = activity,
+            scrollable = false,
+            onDismiss = { showPlayerSettingsDialog = false },
+        ) {
+            PlayerSettingsPanel(
+                settings = playerSettings,
+                onUpdate = viewModel::updatePlayerSettings,
+            )
+        }
     }
 
     if (showQueueSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showQueueSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = EsperColors.Surface,
-            contentColor = EsperColors.Text,
+        PlayerPanel(
+            title = if (state.episodeInfo != null) "Episodes" else "Playback queue",
+            subtitle = "${state.playbackQueue.size} items",
+            activity = activity,
+            scrollable = false,
+            onDismiss = { showQueueSheet = false },
         ) {
-            ApplyPlayerDialogSystemBars(true, activity)
             PlaybackQueueContent(
                 queue = state.playbackQueue,
                 isTvEpisode = state.episodeInfo != null,
@@ -2096,84 +1813,13 @@ fun PlayerScreen(
     }
 
     if (showSleepDialog) {
-        AlertDialog(
-            onDismissRequest = { showSleepDialog = false },
-            title = {
-                ApplyPlayerDialogSystemBars(true, activity)
-                Text("Sleep timer")
-            },
-            containerColor = EsperColors.Surface,
-            titleContentColor = EsperColors.Text,
-            textContentColor = EsperColors.Text,
-            text = {
-                Column {
-                    listOf(15, 30, 45, 60, 90).forEach { minutes ->
-                        TrackChoice(
-                            label = "$minutes minutes",
-                            selected = false,
-                            onClick = {
-                                viewModel.setSleepTimer(minutes)
-                                showSleepDialog = false
-                            },
-                        )
-                    }
-                    if (state.sleepRemainingMs != null) {
-                        TrackChoice(
-                            label = "Turn off timer",
-                            selected = false,
-                            onClick = {
-                                viewModel.setSleepTimer(null)
-                                showSleepDialog = false
-                            },
-                        )
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showSleepDialog = false }) { Text("Close") } },
+        SleepPanel(
+            remainingMs = state.sleepRemainingMs,
+            activity = activity,
+            onSet = { viewModel.setSleepTimer(it) },
+            onDismiss = { showSleepDialog = false },
         )
     }
-
-    if (showCastDialog) {
-        AlertDialog(
-            onDismissRequest = { showCastDialog = false },
-            title = {
-                ApplyPlayerDialogSystemBars(true, activity)
-                Text("Screen mirroring")
-            },
-            containerColor = EsperColors.Surface,
-            titleContentColor = EsperColors.Text,
-            textContentColor = EsperColors.Text,
-            text = {
-                Column {
-                    TrackChoice(
-                        label = "Both screens (mirror)",
-                        selected = !tvOnlyMode,
-                        details = "Phone and TV show the same picture",
-                        onClick = {
-                            tvOnlyMode = false
-                            showCastDialog = false
-                            ScreenMirror.open(context)
-                        },
-                    )
-                    TrackChoice(
-                        label = "TV only",
-                        selected = tvOnlyMode,
-                        details = "Video plays on the TV, phone keeps the controls",
-                        onClick = {
-                            showCastDialog = false
-                            if (TvPresentation.findDisplay(context) != null) {
-                                tvOnlyMode = true
-                            } else {
-                                ScreenMirror.open(context)
-                            }
-                        },
-                    )
-                }
-            },
-            confirmButton = { TextButton(onClick = { showCastDialog = false }) { Text("Close") } },
-        )
-    }
-
     if (showOnlineSubtitles) {
         OnlineSubtitleDialog(
             initialQuery = state.episodeInfo?.showTitle ?: state.mediaTitle
@@ -2206,31 +1852,16 @@ fun PlayerScreen(
         val info = remember(state.trackRevision, state.playbackSpeed, state.positionMs, state.durationMs) {
             viewModel.playbackInformation()
         }
-        AlertDialog(
-            onDismissRequest = { showInfoDialog = false },
-            title = {
-                ApplyPlayerDialogSystemBars(true, activity)
-                Text("Playback information")
-            },
-            containerColor = EsperColors.Surface,
-            titleContentColor = EsperColors.Text,
-            textContentColor = EsperColors.Text,
-            text = {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        state.episodeInfo?.showTitle ?: state.mediaTitle ?: activeTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    info.forEach { Text(it, color = EsperColors.Muted) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showInfoDialog = false }) { Text("Done") }
-            },
-        )
+        PlayerPanel(
+            title = "Playback information",
+            subtitle = state.episodeInfo?.showTitle ?: state.mediaTitle ?: activeTitle,
+            activity = activity,
+            onDismiss = { showInfoDialog = false },
+        ) {
+            PanelCard {
+                info.forEach { InfoLine(it) }
+            }
+        }
     }
 
 }
@@ -2294,7 +1925,7 @@ private fun NetworkWatchDialog(
     val pendingHint = confirmHint
     val pendingMatch = pendingHint?.candidate
     if (pendingHint != null && pendingMatch != null) {
-        AlertDialog(
+        PlayerDialog(
             onDismissRequest = { if (!saving) onDismiss() },
             title = {
                 ApplyPlayerDialogSystemBars(true, activity)
@@ -2367,7 +1998,7 @@ private fun NetworkWatchDialog(
     val canSave = selected != null && !saving &&
         (isMovie || (seasonNumber != null && episodeNumber != null))
 
-    AlertDialog(
+    PlayerDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = {
             ApplyPlayerDialogSystemBars(true, activity)
@@ -2810,7 +2441,7 @@ private fun PlayerControlsOverlay(
                         Text(it, color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                PlayerGlyphButton(EsperGlyph.VOLUME, "Audio tracks", onAudio)
+                PlayerAudioButton(onAudio)
                 PlayerGlyphButton(EsperGlyph.CAPTIONS, "Subtitles", onSubtitles)
                 if (playbackQueue.size > 1 || isTvEpisode) {
                     PlayerGlyphButton(EsperGlyph.QUEUE, "Playback queue", onOpenQueue)
@@ -2987,114 +2618,33 @@ private fun PlayerControlsOverlay(
         }
 
 
-        AnimatedVisibility(
-            visible = moreExpanded,
-            enter = fadeIn(tween(140)) + scaleIn(
-                tween(160),
-                initialScale = 0.92f,
-                transformOrigin = TransformOrigin(1f, 0f),
-            ),
-            exit = fadeOut(tween(110)) + scaleOut(
-                tween(110),
-                targetScale = 0.95f,
-                transformOrigin = TransformOrigin(1f, 0f),
-            ),
-            modifier = Modifier.align(Alignment.TopEnd).padding(end = 16.dp, top = 56.dp),
-        ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = 300.dp)
-                    .heightIn(max = if (compact) 250.dp else 380.dp),
-                color = EsperColors.Surface,
-                shape = RoundedCornerShape(8.dp),
-                shadowElevation = 8.dp,
-            ) {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    DropdownMenuItem(
-                        text = { Text("Playback speed · ${speed}×") },
-                        onClick = { onMoreDismiss(); onOpenSpeed(); onMoreInteraction() },
+        if (moreExpanded) {
+            ToolsPanel(
+                activity = context as? Activity,
+                fitLabel = fitMode.label,
+                loopLabel = loopLabel,
+                sleepRemainingMs = sleepRemainingMs,
+                partyActive = partyActive,
+                canMarkWatched = hasLibraryItem,
+                watched = watchState == WatchState.FINISHED,
+                onFrame = {
+                    onOpenVideoAdjustment()
+                    onMoreDismiss()
+                },
+                onLoop = { onMoreDismiss(); onCycleLoop(); onMoreInteraction() },
+                onSleep = { onMoreDismiss(); onOpenSleep(); onMoreInteraction() },
+                onInfo = { onMoreDismiss(); onOpenInfo(); onMoreInteraction() },
+                onSettings = { onMoreDismiss(); onOpenSettings(); onMoreInteraction() },
+                onParty = { onMoreDismiss(); onOpenParty(); onMoreInteraction() },
+                onToggleWatched = {
+                    onSetWatchState(
+                        if (watchState == WatchState.FINISHED) WatchState.NONE else WatchState.FINISHED,
                     )
-                    if (playbackQueue.size > 1 || isTvEpisode) {
-                        DropdownMenuItem(
-                            text = { Text("Playback queue") },
-                            onClick = {
-                                onMoreDismiss()
-                                onOpenQueue()
-                                onMoreInteraction()
-                            },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Subtitle appearance · ${subtitleFontSizeSp.roundToInt()} sp") },
-                        onClick = { onMoreDismiss(); onOpenSubtitleStyle(); onMoreInteraction() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(loopLabel) },
-                        onClick = { onMoreDismiss(); onCycleLoop(); onMoreInteraction() },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (sleepRemainingMs == null) {
-                                    "Sleep timer"
-                                } else {
-                                    "Sleep timer · ${sleepRemainingMs / 60_000 + 1} min left"
-                                },
-                            )
-                        },
-                        onClick = { onMoreDismiss(); onOpenSleep(); onMoreInteraction() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Screen mirroring") },
-                        onClick = { onMoreDismiss(); ScreenMirror.open(context); onMoreInteraction() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Playback information") },
-                        onClick = { onMoreDismiss(); onOpenInfo(); onMoreInteraction() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Player settings") },
-                        onClick = { onMoreDismiss(); onOpenSettings(); onMoreInteraction() },
-                    )
-                    if (partyActive) {
-                        DropdownMenuItem(
-                            text = { Text("Watch party chat") },
-                            onClick = { onMoreDismiss(); onOpenParty(); onMoreInteraction() },
-                        )
-                    }
-                    if (hasLibraryItem) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(if (watchState == WatchState.FINISHED) "Mark unwatched" else "Mark watched")
-                            },
-                            onClick = {
-                                onSetWatchState(
-                                    if (watchState == WatchState.FINISHED) WatchState.NONE else WatchState.FINISHED,
-                                )
-                                onMoreDismiss()
-                                onMoreInteraction()
-                            },
-                        )
-                    }
-                    if (nextEpisode != null) {
-                        DropdownMenuItem(
-                            text = { Text("Next episode") },
-                            onClick = {
-                                onMoreDismiss()
-                                onNext(nextEpisode)
-                                onMoreInteraction()
-                            },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Adjust video size and position") },
-                        onClick = {
-                            onOpenVideoAdjustment()
-                            onMoreDismiss()
-                        },
-                    )
-                }
-            }
+                    onMoreDismiss()
+                    onMoreInteraction()
+                },
+                onDismiss = onMoreDismiss,
+            )
         }
     }
 }
@@ -3333,24 +2883,33 @@ internal fun TrackChoice(
     details: String? = null,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(
-            if (selected) EsperColors.Cyan.copy(alpha = 0.08f) else Color.Transparent,
-        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (selected) EsperColors.Cyan.copy(alpha = 0.14f)
+                else EsperColors.SurfaceHigh.copy(alpha = 0.5f),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        RadioButton(selected = selected, onClick = onClick)
-        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-            Text(label, color = EsperColors.Text)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                label,
+                color = if (selected) EsperColors.Cyan else EsperColors.Text,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            )
             details?.let {
                 Text(it, color = EsperColors.Muted, style = MaterialTheme.typography.labelSmall)
             }
         }
-        Spacer(Modifier.width(8.dp))
+        if (selected) EsperIcon(EsperGlyph.CHECK, null, Modifier.size(18.dp), EsperColors.Cyan)
     }
 }
 
-
-private fun subtitleColor(color: String): Color =
+internal fun subtitleColor(color: String): Color =
     when (color) {
         "yellow" -> Color(0xFFFFE08A)
         "cyan" -> EsperColors.Cyan
@@ -3360,7 +2919,7 @@ private fun subtitleColor(color: String): Color =
         else -> Color.White
     }
 
-private fun subtitleBackgroundColor(color: String): Color =
+internal fun subtitleBackgroundColor(color: String): Color =
     when (color) {
         "charcoal" -> Color(0xFF303030)
         "navy" -> Color(0xFF10243A)
@@ -3368,7 +2927,7 @@ private fun subtitleBackgroundColor(color: String): Color =
         else -> Color.Black
     }
 
-private fun subtitleFontFamily(family: String): FontFamily =
+internal fun subtitleFontFamily(family: String): FontFamily =
     when (family) {
         "sans_serif" -> FontFamily.SansSerif
         "serif" -> FontFamily.Serif

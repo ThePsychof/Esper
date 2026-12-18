@@ -324,7 +324,7 @@ fun LibraryScreen(
             )
         }
         pendingFolderRemoval?.let { folder ->
-            AlertDialog(
+            PlayerDialog(
                 onDismissRequest = { pendingFolderRemoval = null },
                 title = { Text("Remove folder from Esper?") },
                 text = {
@@ -422,7 +422,7 @@ private fun ManualIdentificationDialog(
         MediaKind.UNKNOWN -> true
     }
 
-    AlertDialog(
+    PlayerDialog(
         onDismissRequest = onDismiss,
         title = { Text("Edit identification") },
         text = {

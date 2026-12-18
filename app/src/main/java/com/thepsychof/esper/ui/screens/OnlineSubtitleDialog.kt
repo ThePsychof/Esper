@@ -93,7 +93,7 @@ internal fun OnlineSubtitleDialog(
         }
     }
 
-    AlertDialog(
+    PlayerDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = {
             ApplyPlayerDialogSystemBars(true, activity)

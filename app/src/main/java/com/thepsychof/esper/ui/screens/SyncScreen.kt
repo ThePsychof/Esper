@@ -337,7 +337,7 @@ fun SyncScreen(
     }
 
     pendingDeletion?.let { item ->
-        AlertDialog(
+        PlayerDialog(
             onDismissRequest = { pendingDeletion = null },
             title = { Text("Delete completed viewing?") },
             text = {
@@ -374,7 +374,7 @@ fun SyncScreen(
     }
     bulkDeleteConfirmation.pendingEventIds?.let { eventIds ->
         val count = eventIds.size
-        AlertDialog(
+        PlayerDialog(
             onDismissRequest = bulkDeleteConfirmation::cancel,
             title = { Text("Delete selected viewings?") },
             text = {

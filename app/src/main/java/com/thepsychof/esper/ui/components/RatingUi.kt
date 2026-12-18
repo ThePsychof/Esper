@@ -86,7 +86,7 @@ fun RatingButton(ratingKey: String, title: String, modifier: Modifier = Modifier
         }
     }
     if (open) {
-        AlertDialog(
+        PlayerDialog(
             onDismissRequest = { open = false },
             containerColor = EsperColors.Surface,
             title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },

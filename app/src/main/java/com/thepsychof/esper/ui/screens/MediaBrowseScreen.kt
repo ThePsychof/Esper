@@ -529,7 +529,7 @@ private fun BulkWatchStatusActions(
 ) {
     var pending by remember { mutableStateOf<Boolean?>(null) }
     pending?.let { markWatched ->
-        AlertDialog(
+        PlayerDialog(
             onDismissRequest = { pending = null },
             title = {
                 Text(if (markWatched) "Mark everything as watched?" else "Clear every watch status?")
