@@ -183,11 +183,19 @@ fun MediaDetailsScreen(
                             text = {
                                 Text(
                                     when {
-                                        show != null && watched -> "Mark this episode unwatched"
-                                        show != null -> "Mark this episode watched"
-                                        watched -> "Mark unwatched"
-                                        else -> "Mark watched"
+                                        show != null && watched -> "Episode unwatched"
+                                        show != null -> "Episode watched"
+                                        watched -> "Unwatched"
+                                        else -> "Watched"
                                     },
+                                )
+                            },
+                            leadingIcon = {
+                                EsperIcon(
+                                    if (watched) EsperGlyph.CLEAR_ALL else EsperGlyph.DONE_ALL,
+                                    null,
+                                    Modifier.size(20.dp),
+                                    if (watched) EsperColors.Muted else EsperColors.Cyan,
                                 )
                             },
                             onClick = {
@@ -200,14 +208,16 @@ fun MediaDetailsScreen(
                         )
                         if (show != null) {
                             DropdownMenuItem(
-                                text = { Text("Mark show watched") },
+                                text = { Text("Show watched") },
+                                leadingIcon = { EsperIcon(EsperGlyph.DONE_ALL, null, Modifier.size(20.dp), EsperColors.Cyan) },
                                 onClick = {
                                     menuOpen = false
                                     viewModel.setShowStatus(show.id, WatchState.FINISHED)
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Mark show unwatched") },
+                                text = { Text("Show unwatched") },
+                                leadingIcon = { EsperIcon(EsperGlyph.CLEAR_ALL, null, Modifier.size(20.dp), EsperColors.Muted) },
                                 onClick = {
                                     menuOpen = false
                                     viewModel.setShowStatus(show.id, WatchState.NONE)
@@ -215,7 +225,8 @@ fun MediaDetailsScreen(
                             )
                         }
                         DropdownMenuItem(
-                            text = { Text(if (show != null) "Sync show to Trakt" else "Sync to Trakt") },
+                            text = { Text(if (show != null) "Sync show" else "Sync") },
+                            leadingIcon = { EsperIcon(EsperGlyph.SYNC, null, Modifier.size(20.dp), EsperColors.Violet) },
                             onClick = {
                                 menuOpen = false
                                 if (show != null) {
@@ -228,10 +239,11 @@ fun MediaDetailsScreen(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    if (show != null) "Delete this episode from phone" else "Delete from phone",
+                                    if (show != null) "Delete episode" else "Delete",
                                     color = EsperColors.Error,
                                 )
                             },
+                            leadingIcon = { EsperIcon(EsperGlyph.TRASH, null, Modifier.size(20.dp), EsperColors.Error) },
                             onClick = {
                                 menuOpen = false
                                 MediaDeleteRequests.handler(entry.file.id, entry.file.displayName)
@@ -394,14 +406,16 @@ fun MediaDetailsScreen(
                                     }
                                     DropdownMenu(expanded = seasonMenu, onDismissRequest = { seasonMenu = false }) {
                                         DropdownMenuItem(
-                                            text = { Text("Mark season watched") },
+                                            text = { Text("Watched") },
+                                            leadingIcon = { EsperIcon(EsperGlyph.DONE_ALL, null, Modifier.size(20.dp), EsperColors.Cyan) },
                                             onClick = {
                                                 seasonMenu = false
                                                 viewModel.setSeasonStatus(seasonId, WatchState.FINISHED)
                                             },
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Mark season unwatched") },
+                                            text = { Text("Unwatched") },
+                                            leadingIcon = { EsperIcon(EsperGlyph.CLEAR_ALL, null, Modifier.size(20.dp), EsperColors.Muted) },
                                             onClick = {
                                                 seasonMenu = false
                                                 viewModel.setSeasonStatus(seasonId, WatchState.NONE)
@@ -480,14 +494,15 @@ private fun EpisodeDetailRow(
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text("Play") },
-                        onClick = {
-                            menuOpen = false
-                            onPlay(entry.file)
+                        text = { Text(if (watched) "Unwatched" else "Watched") },
+                        leadingIcon = {
+                            EsperIcon(
+                                if (watched) EsperGlyph.CLEAR_ALL else EsperGlyph.DONE_ALL,
+                                null,
+                                Modifier.size(20.dp),
+                                if (watched) EsperColors.Muted else EsperColors.Cyan,
+                            )
                         },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (watched) "Mark unwatched" else "Mark watched") },
                         enabled = episode != null,
                         onClick = {
                             menuOpen = false
@@ -500,14 +515,16 @@ private fun EpisodeDetailRow(
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("Sync to Trakt") },
+                        text = { Text("Sync") },
+                        leadingIcon = { EsperIcon(EsperGlyph.SYNC, null, Modifier.size(20.dp), EsperColors.Violet) },
                         onClick = {
                             menuOpen = false
                             quickSync.syncFiles(setOf(entry.file.id), includeShows = false)
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("Delete from phone", color = EsperColors.Error) },
+                        text = { Text("Delete", color = EsperColors.Error) },
+                        leadingIcon = { EsperIcon(EsperGlyph.TRASH, null, Modifier.size(20.dp), EsperColors.Error) },
                         onClick = {
                             menuOpen = false
                             MediaDeleteRequests.handler(entry.file.id, entry.file.displayName)

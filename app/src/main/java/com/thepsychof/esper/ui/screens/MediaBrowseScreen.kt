@@ -786,29 +786,35 @@ private fun EntryActionMenu(
     if (onPlay != null && !showLevel) {
         DropdownMenuItem(
             text = { Text("Play") },
+            leadingIcon = { EsperIcon(EsperGlyph.PLAY, null, Modifier.size(20.dp), EsperColors.Cyan) },
             onClick = {
                 dismiss()
                 onPlay(entry.file)
             },
         )
     }
-    DropdownMenuItem(
-        text = { Text("Open details") },
-        onClick = {
-            dismiss()
-            onOpenDetails(entry.file.id)
-        },
-    )
+    if (onPlay != null) {
+        DropdownMenuItem(
+            text = { Text("Details") },
+            leadingIcon = { EsperIcon(EsperGlyph.INFO, null, Modifier.size(20.dp), EsperColors.Cyan) },
+            onClick = {
+                dismiss()
+                onOpenDetails(entry.file.id)
+            },
+        )
+    }
     if (show != null && showLevel) {
         DropdownMenuItem(
-            text = { Text("Mark show watched") },
+            text = { Text("All watched") },
+            leadingIcon = { EsperIcon(EsperGlyph.DONE_ALL, null, Modifier.size(20.dp), EsperColors.Cyan) },
             onClick = {
                 dismiss()
                 viewModel.setShowStatus(show.id, WatchState.FINISHED)
             },
         )
         DropdownMenuItem(
-            text = { Text("Mark show unwatched") },
+            text = { Text("All unwatched") },
+            leadingIcon = { EsperIcon(EsperGlyph.CLEAR_ALL, null, Modifier.size(20.dp), EsperColors.Muted) },
             onClick = {
                 dismiss()
                 viewModel.setShowStatus(show.id, WatchState.NONE)
@@ -816,7 +822,15 @@ private fun EntryActionMenu(
         )
     } else {
         DropdownMenuItem(
-            text = { Text(if (watched) "Mark unwatched" else "Mark watched") },
+            text = { Text(if (watched) "Unwatched" else "Watched") },
+            leadingIcon = {
+                EsperIcon(
+                    if (watched) EsperGlyph.CLEAR_ALL else EsperGlyph.DONE_ALL,
+                    null,
+                    Modifier.size(20.dp),
+                    if (watched) EsperColors.Muted else EsperColors.Cyan,
+                )
+            },
             onClick = {
                 dismiss()
                 viewModel.setFileStatus(
@@ -828,7 +842,8 @@ private fun EntryActionMenu(
     }
     val quickSync: QuickSyncViewModel = viewModel()
     DropdownMenuItem(
-        text = { Text(if (showLevel) "Sync show to Trakt" else "Sync to Trakt") },
+        text = { Text(if (showLevel) "Sync show" else "Sync") },
+        leadingIcon = { EsperIcon(EsperGlyph.SYNC, null, Modifier.size(20.dp), EsperColors.Violet) },
         onClick = {
             dismiss()
             if (showLevel && show != null) {
@@ -843,7 +858,8 @@ private fun EntryActionMenu(
     )
     if (!showLevel) {
         DropdownMenuItem(
-            text = { Text("Delete from phone", color = EsperColors.Error) },
+            text = { Text("Delete", color = EsperColors.Error) },
+            leadingIcon = { EsperIcon(EsperGlyph.TRASH, null, Modifier.size(20.dp), EsperColors.Error) },
             onClick = {
                 dismiss()
                 MediaDeleteRequests.handler(entry.file.id, entry.file.displayName)

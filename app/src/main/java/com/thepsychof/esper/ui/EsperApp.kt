@@ -47,6 +47,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import kotlin.math.abs
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -83,10 +88,41 @@ import com.thepsychof.esper.ui.screens.WatchPartyScreen
 private data class AppDestination(val route: String, val label: String, val icon: EsperGlyph)
 
 private val destinations = listOf(
-    AppDestination("home", "Home", EsperGlyph.HOME),
     AppDestination("movies", "Movies", EsperGlyph.MOVIE),
+    AppDestination("home", "Home", EsperGlyph.HOME),
     AppDestination("tv", "TV Shows", EsperGlyph.TV),
 )
+
+/**
+ * Horizontal page swipe. It watches the normal (Main) pointer pass, so anything inside the page
+ * that already consumed the gesture (LazyRow carousels, vertical lists, pull-to-refresh, buttons)
+ * keeps priority and no page change happens. Only clearly horizontal swipes over free space count.
+ * direction: +1 = swiped left (next page), -1 = swiped right (previous page).
+ */
+private fun Modifier.pageSwipe(
+    key: Any?,
+    enabled: Boolean,
+    onSwipe: (direction: Int) -> Unit,
+): Modifier = if (!enabled) this else pointerInput(key) {
+    val threshold = 80.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        var dx = 0f
+        var dy = 0f
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (change.isConsumed) return@awaitEachGesture
+            if (!change.pressed) break
+            val delta = change.positionChange()
+            dx += delta.x
+            dy += delta.y
+        }
+        if (abs(dx) > threshold && abs(dx) > abs(dy) * 2f) {
+            onSwipe(if (dx < 0f) 1 else -1)
+        }
+    }
+}
 
 @Composable
 fun EsperApp(
@@ -287,11 +323,17 @@ fun EsperApp(
                             EsperIcon(
                                 destination.icon,
                                 contentDescription = "${destination.label} tab",
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(if (destination.route == "home") 32.dp else 22.dp),
                                 tint = if (selected) EsperColors.Cyan else EsperColors.Muted,
                             )
                         },
-                        label = { Text(destination.label) },
+                        label = {
+                            if (destination.route == "home") {
+                                Text(destination.label, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            } else {
+                                Text(destination.label)
+                            }
+                        },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = EsperColors.Cyan,
                             selectedTextColor = EsperColors.Cyan,
@@ -307,7 +349,19 @@ fun EsperApp(
         NavHost(
             navController = navController,
             startDestination = "home",
-            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
+            modifier = Modifier
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .pageSwipe(
+                    key = currentDestination?.route,
+                    enabled = destinations.any { it.route == currentDestination?.route },
+                ) { direction ->
+                    val order = destinations.map { it.route }
+                    val index = order.indexOf(currentDestination?.route)
+                    if (index >= 0) {
+                        openRootDestination(order[(index + direction + order.size) % order.size])
+                    }
+                },
         ) {
             composable("home") {
                 val context = LocalContext.current
@@ -549,7 +603,7 @@ private fun MainTopBar(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("Network stream") },
+                            text = { Text("Stream") },
                             leadingIcon = {
                                 EsperIcon(EsperGlyph.TV, null, Modifier.size(20.dp), EsperColors.Cyan)
                             },
@@ -559,7 +613,7 @@ private fun MainTopBar(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("Watch party") },
+                            text = { Text("Party") },
                             leadingIcon = {
                                 EsperIcon(EsperGlyph.MOVIE, null, Modifier.size(20.dp), EsperColors.Violet)
                             },
@@ -569,7 +623,7 @@ private fun MainTopBar(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("Screen mirroring") },
+                            text = { Text("Mirror") },
                             leadingIcon = {
                                 EsperIcon(EsperGlyph.TV, null, Modifier.size(20.dp), EsperColors.Violet)
                             },
