@@ -47,11 +47,34 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
-import kotlin.math.abs
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -93,44 +116,106 @@ private val destinations = listOf(
     AppDestination("tv", "TV Shows", EsperGlyph.TV),
 )
 
-/**
- * Horizontal page swipe. It watches the normal (Main) pointer pass, so anything inside the page
- * that already consumed the gesture (LazyRow carousels, vertical lists, pull-to-refresh, buttons)
- * keeps priority and no page change happens. Only clearly horizontal swipes over free space count.
- * direction: +1 = swiped left (next page), -1 = swiped right (previous page).
- */
-private fun Modifier.pageSwipe(
-    key: Any?,
-    enabled: Boolean,
-    onSwipe: (direction: Int) -> Unit,
-): Modifier = if (!enabled) this else pointerInput(key) {
-    val threshold = 80.dp.toPx()
-    awaitEachGesture {
-        val down = awaitFirstDown()
-        var dx = 0f
-        var dy = 0f
-        while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (change.isConsumed) return@awaitEachGesture
-            if (!change.pressed) break
-            val delta = change.positionChange()
-            dx += delta.x
-            dy += delta.y
-        }
-        if (abs(dx) > threshold && abs(dx) > abs(dy) * 2f) {
-            onSwipe(if (dx < 0f) 1 else -1)
+private const val MAIN_ROUTE = "main"
+private const val TAB_COUNT = 3
+private const val HOME_TAB = 1
+private const val LOOP_PAGES = 3_000_000
+private const val LOOP_START = LOOP_PAGES / 2 / TAB_COUNT * TAB_COUNT
+
+/** Icon-only tab. Home is emphasised by its circular container, never by a bigger icon. */
+@Composable
+private fun MainTab(
+    destination: AppDestination,
+    selected: Boolean,
+    emphasized: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed) 0.9f else 1f,
+        spring(dampingRatio = 0.6f, stiffness = 500f),
+        label = "tabPress",
+    )
+    val tint by animateColorAsState(
+        when {
+            emphasized && selected -> EsperColors.Background
+            emphasized || selected -> EsperColors.Cyan
+            else -> EsperColors.Muted
+        },
+        tween(180),
+        label = "tabTint",
+    )
+    val fill by animateColorAsState(
+        when {
+            emphasized && selected -> EsperColors.Cyan
+            emphasized -> EsperColors.Cyan.copy(alpha = 0.16f)
+            selected -> EsperColors.Cyan.copy(alpha = 0.14f)
+            else -> Color.Transparent
+        },
+        tween(180),
+        label = "tabFill",
+    )
+    val shape = if (emphasized) CircleShape else RoundedCornerShape(16.dp)
+    Box(
+        modifier
+            .fillMaxHeight()
+            .selectable(
+                selected = selected,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .size(
+                    width = if (emphasized) 48.dp else 64.dp,
+                    height = if (emphasized) 48.dp else 32.dp,
+                )
+                .clip(shape)
+                .background(fill)
+                .then(
+                    if (emphasized) {
+                        Modifier.border(
+                            1.5.dp,
+                            EsperColors.Cyan.copy(alpha = if (selected) 0f else 0.55f),
+                            shape,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            EsperIcon(
+                destination.icon,
+                contentDescription = "${destination.label} tab",
+                modifier = Modifier.size(24.dp),
+                tint = tint,
+            )
         }
     }
 }
 
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun EsperApp(
     modifier: Modifier = Modifier,
     traktAuthorizationCallback: Uri? = null,
     onTraktCallbackHandled: () -> Unit = {},
 ) {
     val navController = rememberNavController()
+    val pagerState = rememberPagerState(
+        initialPage = LOOP_START + HOME_TAB,
+        pageCount = { LOOP_PAGES },
+    )
+    val scope = rememberCoroutineScope()
+    var pendingTab by remember { mutableStateOf<Int?>(null) }
     val appRefreshViewModel: AppRefreshViewModel = viewModel()
     val refreshState by appRefreshViewModel.state.collectAsStateWithLifecycle()
     val updateViewModel: UpdateViewModel = viewModel()
@@ -210,6 +295,27 @@ fun EsperApp(
     fun openRootDestination(route: String) {
         navController.navigate(route) {
             openMainNavigationRoot(navController.graph.findStartDestination().id)
+        }
+    }
+
+    val onMainRoute = currentDestination?.route == MAIN_ROUTE
+    val selectedTab by remember { derivedStateOf { pagerState.currentPage.mod(TAB_COUNT) } }
+
+    fun openTab(tab: Int) {
+        if (currentDestination?.route == MAIN_ROUTE) {
+            val page = pagerState.currentPage
+            val target = (page - 1..page + 1).first { it.mod(TAB_COUNT) == tab }
+            if (target != page) {
+                scope.launch {
+                    pagerState.animateScrollToPage(
+                        target,
+                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                    )
+                }
+            }
+        } else {
+            pendingTab = tab
+            openRootDestination(MAIN_ROUTE)
         }
     }
 
@@ -305,65 +411,39 @@ fun EsperApp(
             }
         },
         bottomBar = {
-            if (!isImmersive) NavigationBar(
-                containerColor = EsperColors.BackgroundElevated,
-                contentColor = EsperColors.Muted,
-                tonalElevation = 0.dp,
-            ) {
-                destinations.forEach { destination ->
-                    val selected = currentDestination
-                        ?.hierarchy
-                        ?.any { it.route == destination.route } == true
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            openRootDestination(destination.route)
-                        },
-                        icon = {
-                            EsperIcon(
-                                destination.icon,
-                                contentDescription = "${destination.label} tab",
-                                modifier = Modifier.size(if (destination.route == "home") 32.dp else 22.dp),
-                                tint = if (selected) EsperColors.Cyan else EsperColors.Muted,
+            if (!isImmersive) {
+                Surface(color = EsperColors.BackgroundElevated) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(
+                                WindowInsets.systemBars.only(
+                                    WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+                                ),
                             )
-                        },
-                        label = {
-                            if (destination.route == "home") {
-                                Text(destination.label, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            } else {
-                                Text(destination.label)
-                            }
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = EsperColors.Cyan,
-                            selectedTextColor = EsperColors.Cyan,
-                            indicatorColor = EsperColors.Cyan.copy(alpha = 0.12f),
-                            unselectedIconColor = EsperColors.Muted,
-                            unselectedTextColor = EsperColors.Muted,
-                        ),
-                    )
+                            .height(64.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        destinations.forEachIndexed { index, destination ->
+                            MainTab(
+                                destination = destination,
+                                selected = onMainRoute && selectedTab == index,
+                                emphasized = index == HOME_TAB,
+                                onClick = { openTab(index) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
                 }
             }
         },
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = "home",
-            modifier = Modifier
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .pageSwipe(
-                    key = currentDestination?.route,
-                    enabled = destinations.any { it.route == currentDestination?.route },
-                ) { direction ->
-                    val order = destinations.map { it.route }
-                    val index = order.indexOf(currentDestination?.route)
-                    if (index >= 0) {
-                        openRootDestination(order[(index + direction + order.size) % order.size])
-                    }
-                },
+            startDestination = MAIN_ROUTE,
+            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
         ) {
-            composable("home") {
+            val homePage: @Composable () -> Unit = {
                 val context = LocalContext.current
                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     if (uri != null) {
@@ -387,7 +467,7 @@ fun EsperApp(
                     onOpenDetails = ::openDetails,
                 )
             }
-            composable("movies") {
+            val moviesPage: @Composable () -> Unit = {
                 MediaBrowseScreen(
                     BrowseSection.MOVIES,
                     appRefreshViewModel = appRefreshViewModel,
@@ -395,13 +475,38 @@ fun EsperApp(
                     onOpenDetails = ::openDetails,
                 )
             }
-            composable("tv") {
+            val tvPage: @Composable () -> Unit = {
                 MediaBrowseScreen(
                     BrowseSection.SHOWS,
                     appRefreshViewModel = appRefreshViewModel,
                     onPlay = { openPlayer(it.contentUri, it.displayName, it.id) },
                     onOpenDetails = ::openDetails,
                 )
+            }
+            composable(MAIN_ROUTE) {
+                val pages = listOf(moviesPage, homePage, tvPage)
+                LaunchedEffect(pendingTab) {
+                    pendingTab?.let { tab ->
+                        val page = pagerState.currentPage
+                        pagerState.scrollToPage((page - 1..page + 1).first { it.mod(TAB_COUNT) == tab })
+                        pendingTab = null
+                    }
+                }
+                BackHandler(enabled = selectedTab != HOME_TAB) { openTab(HOME_TAB) }
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    flingBehavior = PagerDefaults.flingBehavior(
+                        state = pagerState,
+                        pagerSnapDistance = PagerSnapDistance.atMost(1),
+                        snapAnimationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                    ),
+                ) { page ->
+                    pages[page.mod(TAB_COUNT)]()
+                }
             }
             composable("party") {
                 val context = LocalContext.current
