@@ -106,6 +106,10 @@ Esper is independently developed.
 - [Letterboxd](https://letterboxd.com/) — movie diary export.
 - [SubDL](https://subdl.com/) — online subtitles.
 
-This product uses the TMDB API, Trakt, and SubDL services. It is not endorsed or certified by any of them.
+This product uses the TMDB API, Trakt, and SubDL services.
+
+Esper uses Trakt but is not endorsed or certified by Trakt.
+
+Esper is not endorsed or certified by TMDB or SubDL.
 
 Esper is distributed under the [GNU General Public License v3.0](./LICENSE). Third-party license texts are available in [`prebuilt/ffmpeg/licenses`](./prebuilt/ffmpeg/licenses).
