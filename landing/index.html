@@ -95,7 +95,7 @@ h1 .w span{display:inline-block;transform:translateY(110%);animation:rise .9s cu
 .bar::after{content:"";position:absolute;inset:0;width:100%;transform-origin:left;background:linear-gradient(90deg,var(--cyan),var(--violet));animation:prog 18s linear infinite}
 @keyframes prog{from{transform:scaleX(.08)}to{transform:scaleX(.92)}}
 .ui-bot div:last-child{display:flex;justify-content:space-between}
-.chip{position:absolute;padding:8px 14px;border-radius:14px;font-size:.72rem;font-weight:600;border:1px solid var(--line);background:rgb(14 17 26 / 75%);backdrop-filter:blur(12px);white-space:nowrap;animation:float 6s ease-in-out infinite}
+.chip{position:absolute;z-index:2;padding:8px 14px;border-radius:14px;font-size:.72rem;font-weight:600;border:1px solid var(--line);background:rgb(14 17 26 / 75%);backdrop-filter:blur(12px);white-space:nowrap;animation:float 6s ease-in-out infinite}
 .chip.a{left:-6%;top:18%;animation-delay:-2s}
 .chip.b{right:-8%;top:46%;animation-delay:-4s}
 .chip.c{left:2%;bottom:12%;animation-delay:-1s}
@@ -380,9 +380,6 @@ h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards,shine 6s li
 
   <div class="stage">
     <div style="position:relative">
-      <div class="chip a">&#9654; Resume at <em>41:08</em></div>
-      <div class="chip b">Watch party &middot; <em>3 online</em></div>
-      <div class="chip c">Subtitles &middot; <em>SubDL</em></div>
       <div class="phone" id="phone"><div class="scr"><div class="os" id="os"></div></div></div>
     </div>
   </div>
