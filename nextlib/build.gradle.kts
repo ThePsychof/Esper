@@ -2,6 +2,33 @@ plugins {
     alias(libs.plugins.androidLibrary) apply false
 }
 
+// Shared FFmpeg artifacts directory consumed by the native builds.
+// Complete prebuilts checked out next to this repository (Esper's prebuilt/ffmpeg)
+// take precedence; otherwise the artifacts built by ffmpeg/setup.sh are used.
+val ffmpegAbis = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+val ffmpegLibraries = listOf("avutil", "avcodec", "avformat", "swresample", "swscale", "ass")
+val ffmpegPrebuiltDir = rootProject.file("../prebuilt/ffmpeg")
+val ffmpegBuildOutputDir = rootProject.file("ffmpeg/output")
+val prebuiltFfmpegAvailable = ffmpegAbis.all { abi ->
+    ffmpegLibraries.all { library ->
+        rootProject.file("../prebuilt/ffmpeg/lib/$abi/lib$library.so").isFile &&
+            rootProject.file("../prebuilt/ffmpeg/include/$abi/libavcodec").isDirectory
+    }
+} && rootProject.file("../prebuilt/ffmpeg/licenses").isDirectory
+val ffmpegArtifactsDir = if (prebuiltFfmpegAvailable) ffmpegPrebuiltDir else ffmpegBuildOutputDir
+
+extensions.add("ffmpegArtifactsDir", ffmpegArtifactsDir)
+extensions.add("prebuiltFfmpegAvailable", prebuiltFfmpegAvailable)
+
+if (prebuiltFfmpegAvailable) {
+    // Keep the producer task name so module wiring stays unchanged, but consume
+    // the existing prebuilts instead of running the native FFmpeg build.
+    tasks.register("ffmpegSetup") {
+        group = "build"
+        description = "Use the FFmpeg prebuilts in $ffmpegPrebuiltDir"
+        outputs.upToDateWhen { true }
+    }
+} else {
 // One shared producer for both modules, including parallel Gradle builds.
 val ffmpegSetup = tasks.register<Exec>("ffmpegSetup") {
     group = "build"
@@ -51,4 +78,5 @@ val ffmpegSetup = tasks.register<Exec>("ffmpegSetup") {
     inputs.property("ndkVersion", libs.versions.ndk.get())
     inputs.property("cmakeVersion", libs.versions.cmake.get())
     outputs.dir(file("ffmpeg/output"))
+}
 }

@@ -4,6 +4,9 @@ plugins {
     alias(libs.plugins.androidLibrary)
 }
 
+val ffmpegArtifactsDir = rootProject.extensions.getByName("ffmpegArtifactsDir") as File
+val ffmpegDirArgument = ffmpegArtifactsDir.absolutePath.replace('\\', '/')
+
 android {
     namespace = "io.github.anilbeesetti.nextlib.mediainfo"
     compileSdk = libs.versions.androidCompileSdk.get().toInt()
@@ -16,6 +19,7 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags("")
+                arguments("-DFFMPEG_DIR=$ffmpegDirArgument")
             }
         }
 

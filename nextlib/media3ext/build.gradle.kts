@@ -4,6 +4,9 @@ plugins {
     alias(libs.plugins.androidLibrary)
 }
 
+val ffmpegArtifactsDir = rootProject.extensions.getByName("ffmpegArtifactsDir") as File
+val ffmpegDirArgument = ffmpegArtifactsDir.absolutePath.replace('\\', '/')
+
 android {
     namespace = "io.github.anilbeesetti.nextlib.media3ext"
     compileSdk = libs.versions.androidCompileSdk.get().toInt()
@@ -17,6 +20,7 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags("")
+                arguments("-DFFMPEG_DIR=$ffmpegDirArgument")
             }
         }
 
@@ -46,7 +50,7 @@ android {
 
 androidComponents {
     onVariants { variant ->
-        variant.sources.assets?.addStaticSourceDirectory(rootProject.file("ffmpeg/output/licenses").absolutePath)
+        variant.sources.assets?.addStaticSourceDirectory(File(ffmpegArtifactsDir, "licenses").absolutePath)
         variant.androidTest?.sources?.assets?.addStaticSourceDirectory("src/test/cpp/fixtures")
     }
 }

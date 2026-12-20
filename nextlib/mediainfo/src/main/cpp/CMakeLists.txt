@@ -7,7 +7,13 @@ cmake_minimum_required(VERSION 3.22.1)
 
 project("mediainfo")
 
-set(ffmpeg_dir ${CMAKE_SOURCE_DIR}/../../../../ffmpeg/output)
+# Gradle resolves the FFmpeg artifacts directory and passes it as FFMPEG_DIR;
+# the relative fallback keeps standalone CMake invocations working.
+if (DEFINED FFMPEG_DIR AND EXISTS "${FFMPEG_DIR}/lib/${ANDROID_ABI}")
+    set(ffmpeg_dir "${FFMPEG_DIR}")
+else()
+    set(ffmpeg_dir ${CMAKE_SOURCE_DIR}/../../../../ffmpeg/output)
+endif()
 set(ffmpeg_libs ${ffmpeg_dir}/lib/${ANDROID_ABI})
 
 include_directories(${ffmpeg_dir}/include/${ANDROID_ABI})
