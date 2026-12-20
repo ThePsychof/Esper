@@ -108,6 +108,7 @@ fun MediaBrowseScreen(
             error = error ?: refreshState.error,
             refreshing = refreshState.running,
             onRefresh = appRefreshViewModel::refresh,
+            tmdbUnreachable = refreshState.tmdbUnreachable,
             onPlay = onPlay,
             onOpenVideo = onOpenVideo,
             onOpenDetails = onOpenDetails,
@@ -119,6 +120,7 @@ fun MediaBrowseScreen(
             refreshing = refreshState.running,
             refreshError = refreshState.error,
             onRefresh = appRefreshViewModel::refresh,
+            tmdbUnreachable = refreshState.tmdbUnreachable,
         )
         BrowseSection.SHOWS -> ShowBrowseScreen(
             entries = showEpisodes,
@@ -127,6 +129,7 @@ fun MediaBrowseScreen(
             refreshing = refreshState.running,
             refreshError = refreshState.error,
             onRefresh = appRefreshViewModel::refresh,
+            tmdbUnreachable = refreshState.tmdbUnreachable,
         )
         BrowseSection.UNKNOWN -> UnknownBrowseScreen(
             entries = unknown,
@@ -138,6 +141,7 @@ fun MediaBrowseScreen(
             error = error ?: refreshState.error,
             refreshing = refreshState.running,
             onRefresh = appRefreshViewModel::refresh,
+            tmdbUnreachable = refreshState.tmdbUnreachable,
         )
     }
 }
@@ -149,6 +153,7 @@ private fun HomeCinemaScreen(
     error: String?,
     refreshing: Boolean,
     onRefresh: () -> Unit,
+    tmdbUnreachable: Boolean = false,
     onPlay: (MediaFile) -> Unit,
     onOpenVideo: (() -> Unit)?,
     onOpenDetails: (Long) -> Unit,
@@ -170,6 +175,7 @@ private fun HomeCinemaScreen(
     NeonPullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = onRefresh,
+        warning = tmdbUnreachable,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(
@@ -338,6 +344,7 @@ private fun MovieBrowseScreen(
     refreshing: Boolean,
     refreshError: String?,
     onRefresh: () -> Unit,
+    tmdbUnreachable: Boolean = false,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(MovieSort.RECENTLY_ADDED) }
@@ -359,6 +366,7 @@ private fun MovieBrowseScreen(
     NeonPullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = onRefresh,
+        warning = tmdbUnreachable,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyVerticalGrid(
@@ -461,6 +469,7 @@ private fun ShowBrowseScreen(
     refreshing: Boolean,
     refreshError: String?,
     onRefresh: () -> Unit,
+    tmdbUnreachable: Boolean = false,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val episodesByShow = remember(entries) { localEpisodesByShow(entries) }
@@ -469,6 +478,7 @@ private fun ShowBrowseScreen(
     NeonPullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = onRefresh,
+        warning = tmdbUnreachable,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyVerticalGrid(
@@ -563,10 +573,12 @@ private fun UnknownBrowseScreen(
     error: String?,
     refreshing: Boolean,
     onRefresh: () -> Unit,
+    tmdbUnreachable: Boolean = false,
 ) {
     NeonPullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = onRefresh,
+        warning = tmdbUnreachable,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(

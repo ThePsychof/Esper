@@ -121,6 +121,7 @@ fun LibraryScreen(
     NeonPullToRefreshBox(
         isRefreshing = refreshState.running,
         onRefresh = appRefreshViewModel::refresh,
+        warning = refreshState.tmdbUnreachable,
         modifier = modifier.fillMaxSize(),
     ) {
         LazyColumn(

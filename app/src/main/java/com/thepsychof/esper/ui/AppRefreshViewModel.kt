@@ -12,8 +12,14 @@ import com.thepsychof.esper.data.MetadataIdentificationResult
 import com.thepsychof.esper.data.MetadataRepository
 import com.thepsychof.esper.data.MetadataReviewItem
 import com.thepsychof.esper.data.TmdbCandidate
+import com.thepsychof.esper.data.TmdbReachability
+import com.thepsychof.esper.data.NetworkWatchSelection
+import com.thepsychof.esper.data.PlaybackRepository
+import com.thepsychof.esper.data.matchTmdbCandidate
+import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +51,7 @@ data class AppRefreshUiState(
     val currentTitle: String? = null,
     val error: String? = null,
     val message: String? = null,
+    val tmdbUnreachable: Boolean = false,
 )
 
 internal fun AppRefreshUiState.withoutResultMessage(): AppRefreshUiState = copy(message = null)
@@ -53,6 +60,7 @@ class AppRefreshViewModel(application: Application) : AndroidViewModel(applicati
     private val database = DatabaseProvider.get(application)
     private val libraryRepository = LibraryRepository(application.applicationContext, database)
     private val metadataRepository = MetadataRepository(database)
+    private val playbackRepository = PlaybackRepository(database)
     private val operationMutex = Mutex()
     private val _state = MutableStateFlow(AppRefreshUiState())
     val state: StateFlow<AppRefreshUiState> = _state.asStateFlow()
@@ -68,6 +76,11 @@ class AppRefreshViewModel(application: Application) : AndroidViewModel(applicati
         if (!operationMutex.tryLock()) return@launch
         _state.value = AppRefreshUiState(running = true, stage = "Scanning library")
         _metadataIdentification.value = MetadataIdentificationUiState()
+        val tmdbPing = async {
+            val ok = TmdbReachability.pingNow(TmdbReachability.API_HOST)
+            _state.update { it.copy(tmdbUnreachable = !ok) }
+            ok
+        }
         try {
             val scanResults = libraryRepository.scanAll()
             val scanSummary = if (scanResults.isEmpty()) {
@@ -78,6 +91,19 @@ class AppRefreshViewModel(application: Application) : AndroidViewModel(applicati
                     "${scanResults.sumOf { it.removedCount }} no longer available."
             }
 
+            if (!tmdbPing.await()) {
+                _state.value = _state.value.copy(
+                    running = false,
+                    stage = null,
+                    processed = 0,
+                    total = 0,
+                    currentTitle = null,
+                    error = null,
+                    message = scanSummary,
+                    tmdbUnreachable = true,
+                )
+                return@launch
+            }
             _state.value = _state.value.copy(stage = "Identifying metadata")
             var lastIdentificationProgressAt = 0L
             val identification = withContext(Dispatchers.IO) {
@@ -120,6 +146,13 @@ class AppRefreshViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
             }
+            _state.value = _state.value.copy(
+                stage = "Matching saved watches",
+                processed = 0,
+                total = 0,
+                currentTitle = null,
+            )
+            val resolvedWatches = withContext(Dispatchers.IO) { retryPendingWatches() }
             val failure = identification.firstFailure ?: metadataRefresh.firstFailure
             _state.value = _state.value.copy(
                 running = false,
@@ -132,6 +165,9 @@ class AppRefreshViewModel(application: Application) : AndroidViewModel(applicati
                     append(scanSummary)
                     if (identification.identified > 0) {
                         append(" ${identification.identified} new TMDB matches.")
+                    }
+                    if (resolvedWatches > 0) {
+                        append(" $resolvedWatches saved watch${if (resolvedWatches == 1) "" else "es"} identified.")
                     }
                     if (metadataRefresh.total > 0) {
                         append(" Refreshed ${metadataRefresh.refreshed} of ")
@@ -203,6 +239,41 @@ class AppRefreshViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
         }
+
+    /** Matches saved stream and party watches. Rows without a confident match stay for the user. */
+    private suspend fun retryPendingWatches(): Int {
+        val pendingDao = database.pendingWatchDao()
+        var resolved = 0
+        for (pending in pendingDao.getAll()) {
+            if (!pending.isMovie && (pending.seasonNumber == null || pending.episodeNumber == null)) continue
+            try {
+                val kind = if (pending.isMovie) MediaKind.MOVIE else MediaKind.TV_EPISODE
+                val candidates = metadataRepository.search(pending.title, pending.year, kind)
+                val match = matchTmdbCandidate(pending.title, pending.year, candidates).candidate
+                    ?: continue
+                database.withTransaction {
+                    playbackRepository.recordNetworkWatch(
+                        NetworkWatchSelection(
+                            candidate = match,
+                            isMovie = pending.isMovie,
+                            seasonNumber = pending.seasonNumber ?: 0,
+                            episodeNumber = pending.episodeNumber ?: 0,
+                        ),
+                        pending.watchedAtUtcMs,
+                    )
+                    pendingDao.delete(pending.id)
+                }
+                resolved++
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: java.io.IOException) {
+                break
+            } catch (error: Exception) {
+                // Leave this row for the user and keep going.
+            }
+        }
+        return resolved
+    }
 
     private fun MetadataIdentificationProgress.toUiState() = MetadataIdentificationUiState(
         running = true,

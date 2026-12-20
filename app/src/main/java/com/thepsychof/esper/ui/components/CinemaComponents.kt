@@ -93,6 +93,7 @@ fun ArtworkImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    showFallbackTitle: Boolean = true,
 ) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -107,6 +108,7 @@ fun ArtworkImage(
     ) {
         mutableStateOf<Bitmap?>(null)
     }
+    var isFallback by remember { mutableStateOf(false) }
 
     LaunchedEffect(
         request.metadataUrl,
@@ -137,7 +139,9 @@ fun ArtworkImage(
                 }
             }
         }
-        bitmap = remoteBitmap ?: NeonTitleCardRenderer.loadOrCreate(context, request)
+        val shown = remoteBitmap ?: NeonTitleCardRenderer.loadOrCreate(context, request)
+        isFallback = remoteBitmap == null
+        bitmap = shown
     }
 
     Box(
@@ -178,6 +182,41 @@ fun ArtworkImage(
                     contentScale = contentScale,
                 )
             }
+            if (isFallback && showFallbackTitle) {
+                FallbackTitleOverlay(request)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FallbackTitleOverlay(request: ArtworkRequest) {
+    val portrait = request.layout == TitleCardLayout.PORTRAIT
+    val accent = Color(NeonTitleCardRenderer.accentArgb(request.title))
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = if (portrait) 12.dp else 32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            request.title,
+            style = if (portrait) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall,
+            color = EsperColors.Text,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = if (portrait) 5 else 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+        request.episodeNumber?.let { number ->
+            Text(
+                "EP ${number.toString().padStart(2, '0')}",
+                modifier = Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = accent,
+                fontWeight = FontWeight.Bold,
+            )
         }
     }
 }
@@ -324,6 +363,7 @@ fun HeroBanner(
         ArtworkImage(
             request = artwork,
             contentDescription = "$title backdrop",
+            showFallbackTitle = false,
             modifier = Modifier.fillMaxSize(),
         )
         Box(
@@ -399,6 +439,7 @@ fun NeonPullToRefreshBox(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
+    warning: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val state = rememberPullToRefreshState()
@@ -414,7 +455,7 @@ fun NeonPullToRefreshBox(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 8.dp),
-                color = EsperColors.Cyan,
+                color = if (warning) Color(0xFFFFC107) else EsperColors.Cyan,
                 containerColor = EsperColors.SurfaceHigh,
             )
         },

@@ -9,31 +9,47 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.util.Log
 import android.util.LruCache
-import com.thepsychof.esper.ui.theme.EsperColors
-import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
+import java.util.Locale
 
+/** Renders textless, per-title tinted fallback art. The title itself is drawn by the UI as an overlay. */
 internal object NeonTitleCardRenderer {
-    private const val DESIGN_VERSION = "neon-title-v1"
+    private const val DESIGN_VERSION = "neon-v2"
+    private const val HUE_BUCKETS = 12
     private const val TAG = "EsperTitleCards"
 
-    private val memoryCache = object : LruCache<String, Bitmap>(20 * 1024 * 1024) {
+    @Volatile
+    private var legacyCleaned = false
+
+    private val memoryCache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
+    private fun bucketFor(title: String): Int =
+        Math.floorMod(title.trim().lowercase(Locale.ROOT).hashCode(), HUE_BUCKETS)
+
+    private fun hueOf(bucket: Int): Float = bucket * (360f / HUE_BUCKETS)
+
+    fun accentArgb(title: String): Int =
+        Color.HSVToColor(floatArrayOf(hueOf(bucketFor(title)), 0.55f, 1f))
+
     suspend fun loadOrCreate(context: Context, request: ArtworkRequest): Bitmap =
         withContext(Dispatchers.IO) {
-            val key = cacheKey(request)
+            val appContext = context.applicationContext
+            if (!legacyCleaned) {
+                legacyCleaned = true
+                File(appContext.filesDir, "artwork/title-cards").deleteRecursively()
+            }
+            val bucket = bucketFor(request.title)
+            val key = "$DESIGN_VERSION-${request.layout.name.lowercase(Locale.ROOT)}-$bucket"
             memoryCache.get(key)?.let { return@withContext it }
 
-            val cacheFile = File(context.applicationContext.filesDir, "artwork/title-cards/$key.png")
+            val cacheFile = File(appContext.filesDir, "artwork/title-cards-v2/$key.png")
             if (cacheFile.isFile) {
                 BitmapFactory.decodeFile(cacheFile.absolutePath)?.let {
                     memoryCache.put(key, it)
@@ -44,7 +60,7 @@ internal object NeonTitleCardRenderer {
                 }
             }
 
-            val bitmap = render(request)
+            val bitmap = render(request.layout, hueOf(bucket))
             try {
                 val directory = cacheFile.parentFile
                 if (directory == null || (!directory.isDirectory && !directory.mkdirs())) {
@@ -62,141 +78,91 @@ internal object NeonTitleCardRenderer {
             bitmap
         }
 
-    private fun render(request: ArtworkRequest): Bitmap {
-        val width = if (request.layout == TitleCardLayout.PORTRAIT) 720 else 1280
-        val height = if (request.layout == TitleCardLayout.PORTRAIT) 1080 else 720
+    private fun hsv(hue: Float, saturation: Float, value: Float, alpha: Int = 255): Int =
+        Color.HSVToColor(alpha, floatArrayOf(hue % 360f, saturation, value))
+
+    private fun render(layout: TitleCardLayout, hue: Float): Bitmap {
+        val portrait = layout == TitleCardLayout.PORTRAIT
+        val width = if (portrait) 480 else 960
+        val height = if (portrait) 720 else 540
+        val w = width.toFloat()
+        val h = height.toFloat()
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        drawBackground(canvas, width, height)
-        drawTitle(canvas, request, width, height)
+
+        // Tinted base gradient.
+        canvas.drawRect(
+            0f, 0f, w, h,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, w, h,
+                    intArrayOf(hsv(hue, 0.80f, 0.20f), hsv(hue, 0.75f, 0.10f), hsv(hue + 20f, 0.70f, 0.05f)),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            },
+        )
+
+        // Main glow and a secondary glow with a shifted hue.
+        canvas.drawRect(
+            0f, 0f, w, h,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    w * 0.30f, h * 0.32f, w * 0.95f,
+                    intArrayOf(hsv(hue, 0.90f, 1f, 80), Color.TRANSPARENT),
+                    floatArrayOf(0f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            },
+        )
+        canvas.drawRect(
+            0f, 0f, w, h,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    w * 0.95f, h * 0.92f, w * 0.75f,
+                    intArrayOf(hsv(hue + 50f, 0.80f, 1f, 55), Color.TRANSPARENT),
+                    floatArrayOf(0f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            },
+        )
+
+        // Soft diagonal light rays.
+        val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(10, 255, 255, 255)
+            strokeWidth = maxOf(w, h) * 0.006f
+        }
+        canvas.save()
+        canvas.rotate(-18f, w / 2f, h / 2f)
+        for (i in -8..8) {
+            val x = w / 2f + i * w * 0.085f
+            canvas.drawLine(x, -h, x, h * 2f, rayPaint)
+        }
+        canvas.restore()
+
+        // Faint aperture rings, behind where the title overlay sits.
+        val ringBase = minOf(w, h)
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = ringBase * 0.008f
+        }
+        ringPaint.color = hsv(hue, 0.55f, 1f, 46)
+        canvas.drawCircle(w / 2f, h / 2f, ringBase * 0.34f, ringPaint)
+        ringPaint.color = hsv(hue, 0.55f, 1f, 26)
+        canvas.drawCircle(w / 2f, h / 2f, ringBase * 0.24f, ringPaint)
+
+        // Vignette keeps the overlay text readable.
+        canvas.drawRect(
+            0f, 0f, w, h,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    w / 2f, h / 2f, maxOf(w, h) * 0.75f,
+                    intArrayOf(Color.TRANSPARENT, Color.argb(170, 0, 0, 0)),
+                    floatArrayOf(0.45f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            },
+        )
         return bitmap
-    }
-
-    private fun drawBackground(canvas: Canvas, width: Int, height: Int) {
-        val base = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                0f,
-                0f,
-                width.toFloat(),
-                height.toFloat(),
-                intArrayOf(
-                    Color.rgb(8, 9, 15),
-                    Color.rgb(16, 19, 33),
-                    Color.rgb(10, 13, 23),
-                ),
-                floatArrayOf(0f, 0.55f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), base)
-
-        val cyanGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                width * 0.38f,
-                height * 0.42f,
-                width * 0.84f,
-                intArrayOf(Color.argb(34, 0, 229, 255), Color.TRANSPARENT),
-                floatArrayOf(0f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), cyanGlow)
-
-        val violetGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                width * 0.94f,
-                height * 0.82f,
-                width * 0.58f,
-                intArrayOf(Color.argb(22, 139, 92, 246), Color.TRANSPARENT),
-                floatArrayOf(0f, 1f),
-                Shader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), violetGlow)
-    }
-
-    private fun drawTitle(canvas: Canvas, request: ArtworkRequest, width: Int, height: Int) {
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = EsperColors.Text.toArgb()
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            letterSpacing = 0.025f
-            setShadowLayer(14f, 0f, 0f, Color.argb(50, 0, 229, 255))
-        }
-        val maxTextWidth = width * 0.78f
-        var textSize = if (request.layout == TitleCardLayout.PORTRAIT) width * 0.078f else width * 0.054f
-        val maxLines = if (request.layout == TitleCardLayout.PORTRAIT) 6 else 5
-        var lines: List<String>
-        do {
-            titlePaint.textSize = textSize
-            lines = wrapTitle(request.title.trim(), titlePaint, maxTextWidth)
-            if (lines.size <= maxLines || textSize <= 28f) break
-            textSize -= 2f
-        } while (true)
-
-        val metrics = titlePaint.fontMetrics
-        val lineHeight = (metrics.descent - metrics.ascent) * 1.18f
-        val episodeText = request.episodeNumber?.let { "EP ${it.toString().padStart(2, '0')}" }
-        val episodePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = EsperColors.Cyan.toArgb()
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            textSize = width * 0.035f
-            letterSpacing = 0.16f
-        }
-        val episodeHeight = if (episodeText == null) 0f else {
-            episodePaint.fontMetrics.descent - episodePaint.fontMetrics.ascent + width * 0.035f
-        }
-        val titleHeight = lines.size * lineHeight
-        val totalHeight = titleHeight + episodeHeight
-        val titleTop = (height - totalHeight) / 2f
-        val firstBaseline = titleTop - metrics.ascent
-
-        lines.forEachIndexed { index, line ->
-            canvas.drawText(line, width / 2f, firstBaseline + index * lineHeight, titlePaint)
-        }
-        if (episodeText != null) {
-            val episodeMetrics = episodePaint.fontMetrics
-            val episodeBaseline = titleTop + titleHeight + width * 0.035f - episodeMetrics.ascent
-            canvas.drawText(episodeText, width / 2f, episodeBaseline, episodePaint)
-        }
-    }
-
-    private fun wrapTitle(title: String, paint: Paint, maxWidth: Float): List<String> {
-        val lines = mutableListOf<String>()
-        var currentLine = ""
-        title.split(Regex("\\s+")).filter(String::isNotBlank).forEach { word ->
-            val candidate = if (currentLine.isEmpty()) word else "$currentLine $word"
-            if (paint.measureText(candidate) <= maxWidth) {
-                currentLine = candidate
-            } else {
-                if (currentLine.isNotEmpty()) {
-                    lines += currentLine
-                    currentLine = ""
-                }
-                if (paint.measureText(word) <= maxWidth) {
-                    currentLine = word
-                } else {
-                    var segment = ""
-                    word.forEach { character ->
-                        if (segment.isNotEmpty() && paint.measureText(segment + character) > maxWidth) {
-                            lines += segment
-                            segment = character.toString()
-                        } else {
-                            segment += character
-                        }
-                    }
-                    currentLine = segment
-                }
-            }
-        }
-        if (currentLine.isNotEmpty()) lines += currentLine
-        return lines.ifEmpty { listOf(title) }
-    }
-
-    private fun cacheKey(request: ArtworkRequest): String {
-        val value = "$DESIGN_VERSION\u0000${request.layout}\u0000${request.title.trim()}\u0000${request.episodeNumber ?: ""}\u0000${request.mediaFileId ?: ""}"
-        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { byte -> "%02x".format(byte) }
     }
 }

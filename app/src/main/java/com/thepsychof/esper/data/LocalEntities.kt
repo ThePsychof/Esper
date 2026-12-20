@@ -213,3 +213,17 @@ data class Preference(
     val value: String,
     val updatedAt: Long,
 )
+
+/** A network-stream or party watch that could not be identified yet. */
+@Entity
+data class PendingWatch(
+    @PrimaryKey val id: String,
+    val title: String,
+    val isMovie: Boolean,
+    val year: Int? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val watchedAtUtcMs: Long,
+    val createdAt: Long,
+    val source: String,
+)

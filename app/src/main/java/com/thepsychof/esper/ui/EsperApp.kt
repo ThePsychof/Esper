@@ -524,7 +524,10 @@ fun EsperApp(
                         openPlayer(uri.toString(), title)
                     }
                 }
-                WatchPartyScreen(onChooseVideo = { picker.launch(arrayOf("video/*")) })
+                WatchPartyScreen(
+                    onChooseVideo = { picker.launch(arrayOf("video/*")) },
+                    onPlayFile = { openPlayer(it.contentUri, it.displayName, it.id) },
+                )
             }
             composable("unknown") {
                 MediaBrowseScreen(

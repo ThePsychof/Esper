@@ -45,6 +45,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.thepsychof.esper.party.PartySession
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.thepsychof.esper.data.MediaFile
+import com.thepsychof.esper.ui.BrowseViewModel
+import com.thepsychof.esper.ui.components.EsperGlyph
+import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.theme.EsperColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -53,7 +60,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 
 @Composable
-fun WatchPartyScreen(onChooseVideo: () -> Unit, modifier: Modifier = Modifier) {
+fun WatchPartyScreen(
+    onChooseVideo: () -> Unit,
+    modifier: Modifier = Modifier,
+    onPlayFile: ((MediaFile) -> Unit)? = null,
+) {
     val context = LocalContext.current.applicationContext
     val prefs = remember { context.getSharedPreferences("watch_party", Context.MODE_PRIVATE) }
     val state by PartySession.state.collectAsStateWithLifecycle()
@@ -64,6 +75,7 @@ fun WatchPartyScreen(onChooseVideo: () -> Unit, modifier: Modifier = Modifier) {
     var address by rememberSaveable { mutableStateOf("") }
     var addressError by remember { mutableStateOf<String?>(null) }
     var joinTarget by remember { mutableStateOf<PartySession.Room?>(null) }
+    var showPicker by remember { mutableStateOf(false) }
     val inRoom = state.role != PartySession.Role.NONE
     val displayName = name.trim().ifBlank { Build.MODEL }
 
@@ -138,7 +150,7 @@ fun WatchPartyScreen(onChooseVideo: () -> Unit, modifier: Modifier = Modifier) {
                     }
                 }
                 Button(
-                    onClick = onChooseVideo,
+                    onClick = { if (onPlayFile != null) showPicker = true else onChooseVideo() },
                     enabled = !state.connecting,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = EsperColors.Cyan,
@@ -235,6 +247,106 @@ fun WatchPartyScreen(onChooseVideo: () -> Unit, modifier: Modifier = Modifier) {
             dismissButton = { TextButton(onClick = { joinTarget = null }) { Text("Cancel") } },
         )
     }
+
+    if (showPicker && onPlayFile != null) {
+        LibraryVideoPickerDialog(
+            onDismiss = { showPicker = false },
+            onPickLibrary = { file ->
+                showPicker = false
+                onPlayFile(file)
+            },
+            onPickOutside = {
+                showPicker = false
+                onChooseVideo()
+            },
+        )
+    }
+}
+
+@Composable
+private fun LibraryVideoPickerDialog(
+    onDismiss: () -> Unit,
+    onPickLibrary: (MediaFile) -> Unit,
+    onPickOutside: () -> Unit,
+) {
+    val browseViewModel: BrowseViewModel = viewModel()
+    val entries by browseViewModel.entries.collectAsStateWithLifecycle()
+    var query by rememberSaveable { mutableStateOf("") }
+    val identified = remember(entries, query) {
+        entries
+            .filterNot { it.isUnknown }
+            .filter { query.isBlank() || homeEntryTitle(it).contains(query, ignoreCase = true) ||
+                homeEntrySubtitle(it).contains(query, ignoreCase = true) }
+            .sortedBy { homeEntryTitle(it).lowercase() }
+    }
+    PlayerDialog(
+        onDismissRequest = onDismiss,
+        containerColor = EsperColors.Surface,
+        titleContentColor = EsperColors.Text,
+        textContentColor = EsperColors.Text,
+        title = { Text("Choose your video") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    label = { Text("Search your library") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(EsperColors.SurfaceHigh)
+                        .clickable(onClick = onPickOutside)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    EsperIcon(EsperGlyph.ADD, null, Modifier.size(20.dp), EsperColors.Cyan)
+                    Text("Pick a file from your phone", color = EsperColors.Text)
+                }
+                if (identified.isEmpty()) {
+                    Text(
+                        "No identified titles found.",
+                        color = EsperColors.Muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(max = 340.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(identified, key = { "party-pick-${it.file.id}" }) { entry ->
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(EsperColors.SurfaceHigh.copy(alpha = 0.5f))
+                                .clickable { onPickLibrary(entry.file) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                homeEntryTitle(entry),
+                                color = EsperColors.Text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                homeEntrySubtitle(entry),
+                                color = EsperColors.Muted,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** Shows the latest chat message or reaction for a few seconds over the video. */

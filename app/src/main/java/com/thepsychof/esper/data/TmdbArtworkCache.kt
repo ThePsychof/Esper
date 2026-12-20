@@ -4,18 +4,24 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
@@ -28,68 +34,110 @@ class TmdbArtworkCache private constructor(
     private val bitmapCache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
+    private val attachedLinks = ConcurrentHashMap.newKeySet<String>()
+
+    private class LocalResult(val handled: Boolean, val bitmap: Bitmap?)
 
     suspend fun load(mediaFileId: Long, imageUrl: String): Bitmap? =
         withContext(Dispatchers.IO) {
             val imageKey = imageKey(imageUrl)
-            imageMutex.withLock {
-                if (!isAvailable(mediaFileId)) return@withLock null
-
-                val imageFile = imageFile(imageKey)
-                bitmapCache.get(imageKey)?.let { bitmap ->
-                    if (!attachToMedia(mediaFileId, imageKey)) return@withLock null
-                    if (!imageFile.isFile) writeBitmap(imageFile, imageKey, bitmap)
-                    return@withLock bitmap
-                }
-
-                if (imageFile.isFile) {
-                    val bitmap = BitmapFactory.decodeFile(imageFile.absolutePath)
-                    if (bitmap != null) {
-                        if (!attachToMedia(mediaFileId, imageKey)) {
-                            bitmap.recycle()
-                            return@withLock null
-                        }
-                        bitmapCache.put(imageKey, bitmap)
-                        return@withLock bitmap
-                    }
-                    if (!imageFile.delete() && imageFile.exists()) {
-                        Log.w(TAG, "Could not remove a corrupt cached TMDB image.")
-                        failedImageKeys += imageKey
-                        return@withLock null
-                    }
-                    database.tmdbArtworkReferenceDao().deleteForImage(imageKey)
-                }
-
-                if (imageKey in failedImageKeys) return@withLock null
-                val bytes = try {
-                    HttpTmdbImageClient.download(imageUrl)
-                } catch (error: IOException) {
-                    failedImageKeys += imageKey
-                    Log.w(TAG, "Could not download TMDB artwork.", error)
-                    return@withLock null
-                }
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                if (bitmap == null) {
-                    failedImageKeys += imageKey
-                    Log.w(TAG, "TMDB returned an unreadable artwork image.")
-                    return@withLock null
-                }
-                try {
-                    writeBytes(imageFile, imageKey, bytes)
-                    if (!attachToMedia(mediaFileId, imageKey)) {
-                        removeIfUnreferenced(imageKey)
-                        bitmap.recycle()
-                        return@withLock null
-                    }
-                } catch (error: IOException) {
-                    bitmap.recycle()
-                    throw error
-                }
-                failedImageKeys.remove(imageKey)
-                bitmapCache.put(imageKey, bitmap)
-                bitmap
+            val linkKey = "$mediaFileId:$imageKey"
+            if (linkKey in attachedLinks) {
+                bitmapCache.get(imageKey)?.let { return@withContext it }
+            }
+            keyLocks.computeIfAbsent(imageKey) { Mutex() }.withLock {
+                loadSerialized(mediaFileId, imageUrl, imageKey, linkKey)
             }
         }
+
+    private suspend fun loadSerialized(
+        mediaFileId: Long,
+        imageUrl: String,
+        imageKey: String,
+        linkKey: String,
+    ): Bitmap? {
+        val local = imageMutex.withLock { loadLocalLocked(mediaFileId, imageKey, linkKey) }
+        if (local.handled) return local.bitmap
+
+        if (isRecentlyFailed(imageKey)) return null
+        if (!TmdbReachability.isReachable(TmdbReachability.IMAGE_HOST)) return null
+
+        val bytes = try {
+            downloadSlots.withPermit { HttpTmdbImageClient.download(imageUrl) }
+        } catch (error: IOException) {
+            failedImageKeys[imageKey] = SystemClock.elapsedRealtime()
+            Log.w(TAG, "Could not download TMDB artwork.", error)
+            return null
+        }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        if (bitmap == null) {
+            failedImageKeys[imageKey] = SystemClock.elapsedRealtime()
+            Log.w(TAG, "TMDB returned an unreadable artwork image.")
+            return null
+        }
+        return imageMutex.withLock { persistDownloadedLocked(mediaFileId, imageKey, linkKey, bytes, bitmap) }
+    }
+
+    private suspend fun loadLocalLocked(
+        mediaFileId: Long,
+        imageKey: String,
+        linkKey: String,
+    ): LocalResult {
+        if (!isAvailable(mediaFileId)) return LocalResult(true, null)
+
+        val imageFile = imageFile(imageKey)
+        bitmapCache.get(imageKey)?.let { bitmap ->
+            if (!attachToMedia(mediaFileId, imageKey)) return LocalResult(true, null)
+            attachedLinks += linkKey
+            if (!imageFile.isFile) writeBitmap(imageFile, imageKey, bitmap)
+            return LocalResult(true, bitmap)
+        }
+
+        if (imageFile.isFile) {
+            val bitmap = BitmapFactory.decodeFile(imageFile.absolutePath)
+            if (bitmap != null) {
+                if (!attachToMedia(mediaFileId, imageKey)) {
+                    bitmap.recycle()
+                    return LocalResult(true, null)
+                }
+                attachedLinks += linkKey
+                bitmapCache.put(imageKey, bitmap)
+                return LocalResult(true, bitmap)
+            }
+            if (!imageFile.delete() && imageFile.exists()) {
+                Log.w(TAG, "Could not remove a corrupt cached TMDB image.")
+                failedImageKeys[imageKey] = SystemClock.elapsedRealtime()
+                return LocalResult(true, null)
+            }
+            database.tmdbArtworkReferenceDao().deleteForImage(imageKey)
+            attachedLinks.removeAll { it.endsWith(":$imageKey") }
+        }
+        return LocalResult(false, null)
+    }
+
+    private suspend fun persistDownloadedLocked(
+        mediaFileId: Long,
+        imageKey: String,
+        linkKey: String,
+        bytes: ByteArray,
+        bitmap: Bitmap,
+    ): Bitmap? {
+        try {
+            writeBytes(imageFile(imageKey), imageKey, bytes)
+            if (!attachToMedia(mediaFileId, imageKey)) {
+                removeIfUnreferenced(imageKey)
+                bitmap.recycle()
+                return null
+            }
+        } catch (error: IOException) {
+            bitmap.recycle()
+            throw error
+        }
+        attachedLinks += linkKey
+        failedImageKeys.remove(imageKey)
+        bitmapCache.put(imageKey, bitmap)
+        return bitmap
+    }
 
     suspend fun removeForMediaFiles(mediaFileIds: Collection<Long>) {
         if (mediaFileIds.isEmpty()) return
@@ -98,6 +146,8 @@ class TmdbArtworkCache private constructor(
                 database.withTransaction {
                     database.tmdbArtworkReferenceDao().deleteForMediaFiles(mediaFileIds.toList())
                 }
+                val prefixes = mediaFileIds.map { "$it:" }
+                attachedLinks.removeAll { link -> prefixes.any { link.startsWith(it) } }
                 pruneOrphansLocked()
             }
         }
@@ -105,6 +155,15 @@ class TmdbArtworkCache private constructor(
 
     suspend fun pruneOrphans() = withContext(Dispatchers.IO) {
         imageMutex.withLock { pruneOrphansLocked() }
+    }
+
+    private fun isRecentlyFailed(imageKey: String): Boolean {
+        val failedAt = failedImageKeys[imageKey] ?: return false
+        if (SystemClock.elapsedRealtime() - failedAt > FAILURE_RETRY_MS) {
+            failedImageKeys.remove(imageKey)
+            return false
+        }
+        return true
     }
 
     private suspend fun isAvailable(mediaFileId: Long): Boolean =
@@ -125,6 +184,7 @@ class TmdbArtworkCache private constructor(
             throw IOException("Could not remove an unlinked TMDB artwork image.")
         }
         bitmapCache.remove(imageKey)
+        attachedLinks.removeAll { it.endsWith(":$imageKey") }
     }
 
     private suspend fun pruneOrphansLocked() {
@@ -139,6 +199,7 @@ class TmdbArtworkCache private constructor(
                     throw IOException("Could not remove an unlinked TMDB artwork image.")
                 }
                 bitmapCache.remove(imageKey)
+                attachedLinks.removeAll { it.endsWith(":$imageKey") }
             } else if (file.name.endsWith(TEMP_SUFFIX) &&
                 file.name.removeSuffix(TEMP_SUFFIX).matches(IMAGE_KEY_PATTERN)
             ) {
@@ -197,9 +258,12 @@ class TmdbArtworkCache private constructor(
         private const val TMDB_IMAGE_HOST = "image.tmdb.org"
         private const val IMAGE_SUFFIX = ".img"
         private const val TEMP_SUFFIX = ".part"
+        private const val FAILURE_RETRY_MS = 120_000L
         private val IMAGE_KEY_PATTERN = Regex("[a-f0-9]{64}")
         private val imageMutex = Mutex()
-        private val failedImageKeys = ConcurrentHashMap.newKeySet<String>()
+        private val keyLocks = ConcurrentHashMap<String, Mutex>()
+        private val downloadSlots = Semaphore(6)
+        private val failedImageKeys = ConcurrentHashMap<String, Long>()
 
         @Volatile
         private var instance: TmdbArtworkCache? = null
@@ -220,8 +284,8 @@ private object HttpTmdbImageClient {
     fun download(imageUrl: String): ByteArray {
         val connection = URL(imageUrl).openConnection() as HttpURLConnection
         try {
-            connection.connectTimeout = 8_000
-            connection.readTimeout = 10_000
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 8_000
             connection.instanceFollowRedirects = false
             connection.requestMethod = "GET"
             connection.setRequestProperty("Accept", "image/*")
@@ -245,6 +309,11 @@ private object HttpTmdbImageClient {
                 }
             }
             return bytes.toByteArray()
+        } catch (error: IOException) {
+            if (error is SocketTimeoutException || error is ConnectException || error is UnknownHostException) {
+                TmdbReachability.markUnreachable(TmdbReachability.IMAGE_HOST)
+            }
+            throw error
         } finally {
             connection.disconnect()
         }

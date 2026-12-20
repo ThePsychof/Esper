@@ -62,7 +62,11 @@ import com.thepsychof.esper.data.TraktRatings
 import com.thepsychof.esper.ui.components.RatingButton
 import com.thepsychof.esper.data.TraktWatchEventItem
 import com.thepsychof.esper.data.WatchTimestamp
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.thepsychof.esper.ui.SyncViewModel
+import com.thepsychof.esper.ui.UnidentifiedViewModel
+import com.thepsychof.esper.ui.components.IconAction
 import com.thepsychof.esper.ui.components.ArtworkImage
 import com.thepsychof.esper.ui.components.ArtworkRequests
 import com.thepsychof.esper.ui.components.EsperGlyph
@@ -95,6 +99,19 @@ fun SyncScreen(
     val message by viewModel.message.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var pendingDeletion by remember { mutableStateOf<TraktWatchEventItem?>(null) }
+    val unidentifiedViewModel =
+        androidx.lifecycle.viewmodel.compose.viewModel<UnidentifiedViewModel>()
+    val unidentifiedRows by unidentifiedViewModel.rows.collectAsStateWithLifecycle()
+    var showUnidentified by rememberSaveable { mutableStateOf(false) }
+    val movedToUnidentified = remember(unidentifiedRows) {
+        unidentifiedRows.mapNotNull { it.library?.event?.eventId }.toSet()
+    }
+    val visibleEvents = remember(overview, movedToUnidentified) {
+        overview.events.filterNot { it.event.eventId in movedToUnidentified }
+    }
+    LaunchedEffect(unidentifiedRows.isEmpty()) {
+        if (unidentifiedRows.isEmpty()) showUnidentified = false
+    }
     val bulkDeleteConfirmation = remember(viewModel) {
         BulkDeleteConfirmation(viewModel::deleteSelectedWatchEvents)
     }
@@ -126,6 +143,16 @@ fun SyncScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    if (showUnidentified) {
+        BackHandler { showUnidentified = false }
+        UnidentifiedScreen(
+            viewModel = unidentifiedViewModel,
+            onBack = { showUnidentified = false },
+            modifier = modifier,
+        )
+        return
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
@@ -137,13 +164,28 @@ fun SyncScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Sync", style = MaterialTheme.typography.headlineMedium)
-                Text(
-                    "Your local watch history stays in control. Sync runs only when you start it.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = EsperColors.Muted,
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Sync", style = MaterialTheme.typography.headlineMedium)
+                    Text(
+                        "Your local watch history stays in control. Sync runs only when you start it.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = EsperColors.Muted,
+                    )
+                }
+                if (unidentifiedRows.isNotEmpty()) {
+                    IconAction(
+                        EsperGlyph.WARNING,
+                        "Unidentified titles",
+                        { showUnidentified = true },
+                        tint = EsperColors.Violet,
+                        badge = "${unidentifiedRows.size}",
+                    )
+                }
             }
         }
         item {
@@ -279,7 +321,7 @@ fun SyncScreen(
                     if (overview.needsIdentificationCount > 0) {
                         Text(
                             "${overview.needsIdentificationCount} event${if (overview.needsIdentificationCount == 1) "" else "s"} " +
-                                "need valid movie or show identifiers.",
+                                "need valid movie or show identifiers. Fix them from the Unidentified page (top right).",
                             style = MaterialTheme.typography.bodySmall,
                             color = EsperColors.Violet,
                         )
@@ -318,7 +360,7 @@ fun SyncScreen(
                 }
             }
         } else {
-            items(overview.events, key = { it.event.eventId }) { item ->
+            items(visibleEvents, key = { it.event.eventId }) { item ->
                 TraktWatchEventRow(
                     item = item,
                     selected = item.event.eventId in selectedEventIds,

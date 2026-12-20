@@ -282,6 +282,36 @@ class PlaybackRepository(private val database: EsperDatabase) {
         }
     }
 
+    suspend fun recordPendingWatch(
+        title: String,
+        isMovie: Boolean,
+        year: Int?,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        watchedAtMs: Long,
+        source: String,
+    ) {
+        val now = System.currentTimeMillis()
+        val watchedAt = watchedAtMs.coerceIn(1L, now)
+        val clean = title.trim().ifBlank { return }
+        val id = UUID.nameUUIDFromBytes(
+            "${clean.lowercase()}|$isMovie|$seasonNumber|$episodeNumber|$watchedAt".toByteArray(),
+        ).toString()
+        database.pendingWatchDao().insert(
+            PendingWatch(
+                id = id,
+                title = clean,
+                isMovie = isMovie,
+                year = year,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                watchedAtUtcMs = watchedAt,
+                createdAt = now,
+                source = source,
+            ),
+        )
+    }
+
     suspend fun mediaFile(mediaFileId: Long): MediaFile? =
         database.mediaFileDao().findById(mediaFileId)
 

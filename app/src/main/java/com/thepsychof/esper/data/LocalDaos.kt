@@ -394,3 +394,21 @@ interface PreferenceDao {
     @Query("SELECT * FROM Preference ORDER BY `key`")
     fun observeAll(): Flow<List<Preference>>
 }
+
+@Dao
+interface PendingWatchDao {
+    @Query("SELECT * FROM PendingWatch ORDER BY watchedAtUtcMs DESC")
+    fun observeAll(): Flow<List<PendingWatch>>
+
+    @Query("SELECT * FROM PendingWatch ORDER BY watchedAtUtcMs DESC")
+    suspend fun getAll(): List<PendingWatch>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(item: PendingWatch)
+
+    @Update
+    suspend fun update(item: PendingWatch)
+
+    @Query("DELETE FROM PendingWatch WHERE id = :id")
+    suspend fun delete(id: String)
+}

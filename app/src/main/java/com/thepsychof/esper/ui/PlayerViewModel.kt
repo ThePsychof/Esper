@@ -34,6 +34,7 @@ import com.thepsychof.esper.data.EpisodePlaybackInfo
 import com.thepsychof.esper.data.CombinedEpisodeRules
 import com.thepsychof.esper.data.WatchState
 import com.thepsychof.esper.party.PartyPlayerBridge
+import com.thepsychof.esper.party.PartySession
 import com.thepsychof.esper.data.FilenameParser
 import com.thepsychof.esper.data.MediaKind
 import com.thepsychof.esper.data.MetadataRepository
@@ -175,7 +176,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (playbackState == Player.STATE_READY) partyBridge.reapply()
             if (playbackState == Player.STATE_ENDED && !completionRecordedForCurrentMedia) {
                 completionRecordedForCurrentMedia = true
-                if (mediaFileId == null && isNetworkStream(currentUri)) {
+                if (mediaFileId == null && (isNetworkStream(currentUri) || PartySession.isActive())) {
                     networkWatchEndedAtMs = System.currentTimeMillis()
                     _state.value = _state.value.copy(networkWatchPrompt = true)
                 }
@@ -365,9 +366,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun localDisplayName(uri: Uri): String? =
+        runCatching {
+            getApplication<Application>().contentResolver
+                .query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull()?.takeIf(String::isNotBlank)
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank)
+
     suspend fun guessNetworkWatch(): NetworkWatchHint? {
         val uri = currentUri ?: return null
-        val parsed = networkNameCandidates(uri)
+        val names = if (isNetworkStream(uri)) {
+            networkNameCandidates(uri)
+        } else {
+            withContext(Dispatchers.IO) { listOfNotNull(localDisplayName(Uri.parse(uri))) }
+        }
+        val parsed = names
             .map { FilenameParser.parse(it) }
             .firstOrNull { it.kind != MediaKind.UNKNOWN && !it.title.isNullOrBlank() }
             ?: return null
@@ -379,6 +393,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             seasonNumber = parsed.season.takeUnless { isMovie },
             episodeNumber = parsed.episode.takeUnless { isMovie },
         )
+        lastNetworkGuess = hint
         return try {
             val candidates = metadataRepository.search(title, parsed.year, parsed.kind)
             hint.copy(candidate = matchTmdbCandidate(title, parsed.year, candidates).candidate)
@@ -395,6 +410,35 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     suspend fun recordNetworkWatch(selection: NetworkWatchSelection): Boolean =
         try {
             repository.recordNetworkWatch(selection, networkWatchEndedAtMs)
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            false
+        }
+
+    private var lastNetworkGuess: NetworkWatchHint? = null
+
+    /** "Later": keep this watch on the Unidentified page instead of losing it. */
+    suspend fun savePendingWatch(
+        title: String,
+        isMovie: Boolean,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        userSelected: Boolean,
+    ): Boolean =
+        try {
+            // Season and episode are only kept when they came from the file name or the user.
+            val trusted = userSelected || lastNetworkGuess?.episodeNumber != null
+            repository.recordPendingWatch(
+                title = title,
+                isMovie = isMovie,
+                year = null,
+                seasonNumber = seasonNumber.takeIf { !isMovie && trusted },
+                episodeNumber = episodeNumber.takeIf { !isMovie && trusted },
+                watchedAtMs = networkWatchEndedAtMs,
+                source = if (PartySession.isActive()) "party" else "network",
+            )
             true
         } catch (error: CancellationException) {
             throw error

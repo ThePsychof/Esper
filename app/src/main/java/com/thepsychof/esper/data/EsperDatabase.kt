@@ -22,8 +22,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MetadataCache::class,
         TmdbArtworkReference::class,
         Preference::class,
+        PendingWatch::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class EsperDatabase : RoomDatabase() {
@@ -40,6 +41,7 @@ abstract class EsperDatabase : RoomDatabase() {
     abstract fun metadataCacheDao(): MetadataCacheDao
     abstract fun tmdbArtworkReferenceDao(): TmdbArtworkReferenceDao
     abstract fun preferenceDao(): PreferenceDao
+    abstract fun pendingWatchDao(): PendingWatchDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -205,6 +207,27 @@ abstract class EsperDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `PendingWatch` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `isMovie` INTEGER NOT NULL,
+                        `year` INTEGER,
+                        `seasonNumber` INTEGER,
+                        `episodeNumber` INTEGER,
+                        `watchedAtUtcMs` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `source` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var instance: EsperDatabase? = null
 
@@ -223,6 +246,7 @@ abstract class EsperDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
+                    MIGRATION_9_10,
                 )
                     .build().also { instance = it }
             }

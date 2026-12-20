@@ -741,6 +741,14 @@ class MetadataRepository(
         if (remainingNanos > 0) delay((remainingNanos + 999_999L) / 1_000_000L)
         return try {
             request()
+        } catch (error: java.io.IOException) {
+            if (error is java.net.SocketTimeoutException ||
+                error is java.net.ConnectException ||
+                error is java.net.UnknownHostException
+            ) {
+                TmdbReachability.markUnreachable(TmdbReachability.API_HOST)
+            }
+            throw error
         } finally {
             lastTmdbRequestNanos = System.nanoTime()
         }

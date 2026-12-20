@@ -250,6 +250,42 @@ fun SettingsScreen(
 
             Row(
                 Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF24292F))
+                        .clickable { openLink(context, "https://github.com/ThePsychof/Esper") }
+                        .semantics { contentDescription = "Esper on GitHub" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_github),
+                        contentDescription = null,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable { openLink(context, "https://www.reddit.com/r/EsperApp") }
+                        .semantics { contentDescription = "Esper on Reddit" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_reddit),
+                        contentDescription = null,
+                        modifier = Modifier.size(48.dp),
+                    )
+                }
+            }
+
+            Row(
+                Modifier.padding(top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Image(
@@ -412,6 +448,16 @@ private fun SubDlKeyEditor() {
     }
     if (savedKey.isNotBlank()) {
         BodyText("A SubDL key is saved on this phone. Editing it here updates subtitle search too.")
+    }
+}
+
+private fun openLink(context: Context, url: String) {
+    try {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No app can open this link", Toast.LENGTH_SHORT).show()
     }
 }
 

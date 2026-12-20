@@ -1925,9 +1925,30 @@ private fun NetworkWatchDialog(
     val episodeNumber = episodeText.toIntOrNull()?.takeIf { it > 0 }
     val pendingHint = confirmHint
     val pendingMatch = pendingHint?.candidate
+
+    fun later() {
+        if (saving) return
+        val hint = pendingHint
+        val movie = hint?.isMovie ?: isMovie
+        scope.launch {
+            saving = true
+            viewModel.savePendingWatch(
+                title = (selected?.title ?: hint?.title ?: query).trim().ifBlank {
+                    suggestedTitle.substringBeforeLast('.').replace('.', ' ').replace('_', ' ').trim()
+                },
+                isMovie = movie,
+                seasonNumber = hint?.seasonNumber ?: seasonNumber,
+                episodeNumber = hint?.episodeNumber ?: episodeNumber,
+                userSelected = selected != null,
+            )
+            saving = false
+            onDismiss()
+        }
+    }
+
     if (pendingHint != null && pendingMatch != null) {
         PlayerDialog(
-            onDismissRequest = { if (!saving) onDismiss() },
+            onDismissRequest = { later() },
             title = {
                 ApplyPlayerDialogSystemBars(true, activity)
                 Text("Did you watch this?")
@@ -1989,7 +2010,7 @@ private fun NetworkWatchDialog(
                             search()
                         },
                     ) { Text("Search instead") }
-                    TextButton(enabled = !saving, onClick = onDismiss) { Text("Skip") }
+                    TextButton(enabled = !saving, onClick = { later() }) { Text("Later") }
                 }
             },
         )
@@ -2000,7 +2021,7 @@ private fun NetworkWatchDialog(
         (isMovie || (seasonNumber != null && episodeNumber != null))
 
     PlayerDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
+        onDismissRequest = { later() },
         title = {
             ApplyPlayerDialogSystemBars(true, activity)
             Text("What did you watch?")
@@ -2102,7 +2123,7 @@ private fun NetworkWatchDialog(
             ) { Text(if (saving) "Saving…" else "Add to history") }
         },
         dismissButton = {
-            TextButton(enabled = !saving, onClick = onDismiss) { Text("Skip") }
+            TextButton(enabled = !saving, onClick = { later() }) { Text("Later") }
         },
     )
 }
