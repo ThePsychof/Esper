@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "doc/**"
+      - "landing/**"
       - "assets/brand/web/**"
       - ".github/workflows/deploy-trakt-redirect.yml"
   workflow_dispatch:
@@ -32,6 +33,7 @@ jobs:
       - name: Prepare Pages artifact
         run: |
           mkdir -p site/doc site/assets/brand/web
+          cp -R landing/. site/
           cp -R doc/. site/doc/
           cp -R assets/brand/web/. site/assets/brand/web/
 
