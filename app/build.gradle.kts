@@ -83,7 +83,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TMDB_API_KEY", "\"$escapedTmdbApiKey\"")
-        buildConfigField("String", "TRAKT_CLIENT_ID", "\"X9PyB3jXpCmcN2Ytksmp_J3QMZbLxFDzeRdqiCfJt-Y\"")
+        buildConfigField("String", "TRAKT_CLIENT_ID", "\"3izEJIyg67Wk9fDOBmZSJKv7N4MdDg2G9mRPck_rbVw\"")
         buildConfigField("String", "TRAKT_REDIRECT_URI", "\"$escapedTraktRedirectUri\"")
         manifestPlaceholders["traktRedirectHost"] = traktRedirect?.host ?: "missing-trakt-callback.invalid"
         manifestPlaceholders["traktRedirectPath"] = traktRedirect?.rawPath?.takeIf(String::isNotBlank)
