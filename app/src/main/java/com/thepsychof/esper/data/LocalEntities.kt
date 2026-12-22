@@ -182,6 +182,9 @@ data class SyncRecord(
     val state: String,
     val createdAt: Long,
     val completedAt: Long? = null,
+    @ColumnInfo(defaultValue = "NULL") val lastError: String? = null,
+    @ColumnInfo(defaultValue = "0") val attempts: Int = 0,
+    @ColumnInfo(defaultValue = "NULL") val nextRetryAt: Long? = null,
 )
 
 @Entity(indices = [Index(value = ["cacheKey"], unique = true)])

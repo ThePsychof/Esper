@@ -64,6 +64,8 @@ import com.thepsychof.esper.data.TraktWatchEventItem
 import com.thepsychof.esper.data.WatchTimestamp
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.thepsychof.esper.ui.SyncErrorsViewModel
+import com.thepsychof.esper.ui.SyncErrorRow
 import com.thepsychof.esper.ui.SyncViewModel
 import com.thepsychof.esper.ui.UnidentifiedViewModel
 import com.thepsychof.esper.ui.components.IconAction
@@ -103,6 +105,9 @@ fun SyncScreen(
         androidx.lifecycle.viewmodel.compose.viewModel<UnidentifiedViewModel>()
     val unidentifiedRows by unidentifiedViewModel.rows.collectAsStateWithLifecycle()
     var showUnidentified by rememberSaveable { mutableStateOf(false) }
+    val errorsViewModel = androidx.lifecycle.viewmodel.compose.viewModel<SyncErrorsViewModel>()
+    val errorRows by errorsViewModel.rows.collectAsStateWithLifecycle()
+    var showErrors by rememberSaveable { mutableStateOf(false) }
     val movedToUnidentified = remember(unidentifiedRows) {
         unidentifiedRows.mapNotNull { it.library?.event?.eventId }.toSet()
     }
@@ -141,6 +146,21 @@ fun SyncScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    if (showErrors) {
+        BackHandler { showErrors = false }
+        SyncErrorsScreen(
+            rows = errorRows,
+            titles = overview.events.associate { it.event.eventId to it.title },
+            onBack = { showErrors = false },
+            onRetry = { ids ->
+                ids.forEach { viewModel.setEventSelected(it, true) }
+                showErrors = false
+            },
+            modifier = modifier,
+        )
+        return
     }
 
     if (showUnidentified) {
@@ -198,6 +218,46 @@ fun SyncScreen(
                 onConnect = viewModel::connect,
                 onDisconnect = viewModel::disconnect,
             )
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    if (overview.enabledProviderNames.isEmpty()) {
+                        "No service is on. Connect and turn one on in Settings → Sync."
+                    } else {
+                        "Sends to: ${overview.enabledProviderNames.joinToString(", ")}"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (overview.enabledProviderNames.isEmpty()) EsperColors.Violet else EsperColors.Text,
+                )
+                Text(
+                    "Add-only: Sync never changes or removes anything on a service.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = EsperColors.Muted,
+                )
+                if (overview.partialCount > 0) {
+                    Text(
+                        "${overview.partialCount} viewing${if (overview.partialCount == 1) "" else "s"} " +
+                            "partly synced. Select and sync again to finish.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = EsperColors.Violet,
+                    )
+                }
+                if (errorRows.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "${errorRows.size} sync error${if (errorRows.size == 1) "" else "s"}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = EsperColors.Error,
+                        )
+                        TextButton(onClick = { showErrors = true }) { Text("View") }
+                    }
+                }
+            }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -259,7 +319,7 @@ fun SyncScreen(
                             }
                             Button(
                                 onClick = viewModel::syncSelectedEvents,
-                                enabled = connected && selectedEventIds.isNotEmpty() &&
+                                enabled = overview.enabledProviderNames.isNotEmpty() && selectedEventIds.isNotEmpty() &&
                                     !syncing && !connecting && deletingEventId == null && !bulkDeleting,
                                 colors = ButtonDefaults.buttonColors(containerColor = EsperColors.Cyan),
                             ) {
@@ -562,7 +622,11 @@ private fun TraktWatchEventRow(
                     color = EsperColors.Muted,
                 )
                 Text(
-                    "Trakt · ${item.state.label}",
+                    if (item.partial && item.state == TraktEventSyncState.PENDING) {
+                        "Partly synced · sync again to finish"
+                    } else {
+                        "Sync · ${item.state.label}"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = item.state.color,
                 )
@@ -631,6 +695,62 @@ private fun SyncStatCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun SyncErrorsScreen(
+    rows: List<SyncErrorRow>,
+    titles: Map<String, String>,
+    onBack: () -> Unit,
+    onRetry: (Set<String>) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onBack) { Text("Back") }
+                Text("Sync errors", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "Retry selects these viewings on the Sync page. Press Sync there to send them again. " +
+                        "Services that already have a viewing are skipped.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = EsperColors.Muted,
+                )
+            }
+        }
+        if (rows.isEmpty()) {
+            item { Text("No errors.", color = EsperColors.Muted) }
+        }
+        rows.groupBy { it.provider }.forEach { (provider, list) ->
+            item(key = "header:$provider") {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(provider, style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = { onRetry(list.map { it.eventId }.toSet()) }) {
+                        Text("Retry (${list.size})")
+                    }
+                }
+            }
+            items(list, key = { "${it.provider}:${it.eventId}" }) { row ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(titles[row.eventId] ?: "Viewing", style = MaterialTheme.typography.bodyLarge)
+                        Text(row.message, style = MaterialTheme.typography.bodySmall, color = EsperColors.Error)
+                    }
+                }
+            }
         }
     }
 }

@@ -136,7 +136,10 @@ object TraktRatingSync {
         keys: Set<String>,
     ): RatingPushResult {
         TraktRatings.ensure(context)
-        val pending = TraktRatings.all.value.filter { (key, entry) -> key in keys && entry.pending }
+        // Add-only: a cleared rating (0) is never sent, so nothing is ever removed on Trakt.
+        val pending = TraktRatings.all.value.filter { (key, entry) ->
+            key in keys && entry.pending && entry.rating > 0
+        }
         if (pending.isEmpty()) return RatingPushResult()
 
         val moviesByFile = database.movieDao().getAll().associateBy { it.mediaFileId }

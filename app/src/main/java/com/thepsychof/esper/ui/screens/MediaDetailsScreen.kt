@@ -113,6 +113,32 @@ fun MediaDetailsScreen(
 
     val show = entry.show
     val showEntries = entries.filter { show != null && it.show?.id == show.id }
+    val orderedEpisodes = showEntries.sortedWith(
+        compareBy({ it.season?.seasonNumber ?: Int.MAX_VALUE }, { it.episode?.episodeNumber ?: Int.MAX_VALUE }),
+    )
+    val allEpisodesWatched = orderedEpisodes.isNotEmpty() && orderedEpisodes.all { it.status?.isWatched == true }
+    val playTarget: BrowseEntry = if (show == null) {
+        entry
+    } else {
+        val inProgress = orderedEpisodes
+            .filter { it.status?.isWatched != true && (it.status?.positionMs ?: 0L) > 0L }
+            .maxByOrNull { it.status?.updatedAt ?: 0L }
+        val lastWatchedIndex = orderedEpisodes.indexOfLast { it.status?.isWatched == true }
+        val afterLastWatched = if (lastWatchedIndex >= 0) {
+            orderedEpisodes.drop(lastWatchedIndex + 1).firstOrNull { it.status?.isWatched != true }
+        } else {
+            null
+        }
+        inProgress ?: afterLastWatched ?: orderedEpisodes.firstOrNull() ?: entry
+    }
+    val hasProgress = if (show == null) {
+        (entry.status?.positionMs ?: 0L) > 0L && entry.status?.isWatched != true
+    } else {
+        !allEpisodesWatched && orderedEpisodes.any {
+            it.status?.isWatched == true || (it.status?.positionMs ?: 0L) > 0L
+        }
+    }
+    val playLabel = if (hasProgress) "Continue" else "Play"
     val title = entry.movie?.title ?: show?.title ?: entry.file.displayName.substringBeforeLast('.')
     val year = entry.movie?.year?.toString() ?: show?.firstAirDate?.take(4)
     val description = entry.movie?.overview ?: show?.overview
@@ -236,6 +262,16 @@ fun MediaDetailsScreen(
                                 }
                             },
                         )
+                        if (show != null) {
+                            DropdownMenuItem(
+                                text = { Text("Delete show", color = EsperColors.Error) },
+                                leadingIcon = { EsperIcon(EsperGlyph.TRASH, null, Modifier.size(20.dp), EsperColors.Error) },
+                                onClick = {
+                                    menuOpen = false
+                                    MediaDeleteRequests.showHandler(showEntries.map { it.file.id }, title)
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -296,9 +332,9 @@ fun MediaDetailsScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(onClick = { onPlay(entry.file) }, enabled = !deleted) {
+                    Button(onClick = { onPlay(playTarget.file) }, enabled = !deleted) {
                         EsperIcon(EsperGlyph.PLAY, null, Modifier.size(18.dp), EsperColors.Background)
-                        Text(if ((entry.status?.positionMs ?: 0) > 0 && entry.status?.isWatched != true) "Resume" else "Play")
+                        Text(playLabel)
                     }
                     val ratingKey = when {
                         show != null -> TraktRatings.showKey(show.id)

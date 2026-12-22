@@ -334,6 +334,15 @@ interface SyncRecordDao {
 
     @Query("DELETE FROM SyncRecord WHERE entityType = :entityType AND entityId = :entityId")
     suspend fun deleteForEntity(entityType: String, entityId: String): Int
+
+    @Query("SELECT * FROM SyncRecord WHERE entityType = :entityType AND operation = :operation")
+    suspend fun getForOperation(entityType: String, operation: String): List<SyncRecord>
+
+    @Query("SELECT * FROM SyncRecord WHERE entityType = 'watch_event' AND state = 'failed' ORDER BY createdAt DESC")
+    fun observeFailedEvents(): Flow<List<SyncRecord>>
+
+    @Query("DELETE FROM SyncRecord WHERE operation LIKE :operationPrefix || '%'")
+    suspend fun deleteForProvider(operationPrefix: String): Int
 }
 
 @Dao

@@ -17,6 +17,10 @@ import com.thepsychof.esper.data.TraktOAuthException
 import com.thepsychof.esper.data.TraktSyncOverview
 import com.thepsychof.esper.data.TraktSyncRepository
 import com.thepsychof.esper.data.TraktRatingSync
+import com.thepsychof.esper.data.MultiProviderSync
+import com.thepsychof.esper.data.ProviderOutcome
+import com.thepsychof.esper.data.ProviderRatingSync
+import com.thepsychof.esper.data.SyncProviders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,6 +36,7 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     private val settings = IntegrationSettingsRepository(database)
     private val oauth = TraktOAuth(settings, BuildConfig.TRAKT_CLIENT_ID, BuildConfig.TRAKT_REDIRECT_URI)
     private val traktSyncRepository = TraktSyncRepository(database)
+    private val providers = SyncProviders(database)
     val overview = traktSyncRepository.observeWatchEvents().stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5_000),
@@ -330,6 +335,70 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncSelectedEvents() = viewModelScope.launch {
+        if (!syncMutex.tryLock()) return@launch
+        val selected = _selectedEventIds.value
+        if (selected.isEmpty()) {
+            _error.value = "Select at least one eligible watch event to sync."
+            syncMutex.unlock()
+            return@launch
+        }
+        _syncing.value = true
+        _processed.value = 0
+        _total.value = 0
+        _currentTitle.value = null
+        _message.value = null
+        _error.value = null
+        try {
+            val enabled = providers.enabled()
+            if (enabled.isEmpty()) {
+                _error.value = "Turn on and connect a sync provider in Settings first."
+                return@launch
+            }
+            val outcomes = MultiProviderSync(database) { processed, total, title ->
+                _processed.value = processed
+                _total.value = total
+                _currentTitle.value = title
+            }.sync(enabled, selected)
+
+            val failedIds = outcomes.flatMap { outcome ->
+                when (outcome) {
+                    is ProviderOutcome.Done -> outcome.summary.failedEventIds
+                    is ProviderOutcome.Failed -> selected
+                }
+            }.toSet()
+            _selectedEventIds.update { it intersect failedIds }
+
+            val ratingNote = ProviderRatingSync.pushAll(
+                getApplication(),
+                database,
+                providers,
+                enabled,
+                TraktRatingSync.keysForEvents(database, selected),
+            )
+
+            val done = outcomes.filterIsInstance<ProviderOutcome.Done>()
+            val failed = outcomes.filterIsInstance<ProviderOutcome.Failed>()
+            _message.value = buildString {
+                append(done.joinToString("\n") { it.summary.describe() })
+                ratingNote?.let {
+                    if (isNotEmpty()) append("\n")
+                    append("Ratings · $it")
+                }
+            }.ifBlank { null }
+            _error.value = failed.joinToString("\n") { "${it.providerName} · ${it.message}" }.ifBlank { null }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _error.value = error.message ?: "Synchronization failed. Try again."
+        } finally {
+            _syncing.value = false
+            _currentTitle.value = null
+            syncMutex.unlock()
+        }
+    }
+
+    @Suppress("unused")
+    private fun syncSelectedToTraktOnly() = viewModelScope.launch {
         if (!syncMutex.tryLock()) return@launch
         val selected = _selectedEventIds.value
         if (selected.isEmpty()) {

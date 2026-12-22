@@ -107,6 +107,14 @@ class LibraryRepository(
         }
     }
 
+    suspend fun deleteMediaFiles(mediaFileIds: List<Long>): MediaDeletionResult {
+        var failed = false
+        mediaFileIds.forEach { id ->
+            if (deleteMediaFile(id) == MediaDeletionResult.FAILED) failed = true
+        }
+        return if (failed) MediaDeletionResult.FAILED else MediaDeletionResult.DELETED
+    }
+
     suspend fun deleteMediaFile(mediaFileId: Long): MediaDeletionResult = withContext(Dispatchers.IO) {
         scanMutex.withLock {
             val file = database.mediaFileDao().findById(mediaFileId)

@@ -774,13 +774,14 @@ fun PlayerScreen(
         showPlayerSettingsDialog,
         showQueueSheet,
         showInfoDialog,
+        showPartyDialog,
         playerSettings.autoHideSeconds,
         locked,
     ) {
         if (controlsVisible && state.isPlaying && sliderPosition == null && !gestureInProgress &&
             !showMoreOptions && !showTracksMenu && showTrackDialog == null && !showSpeedDialog &&
             !showFitDialog && !showSubtitleStyleDialog && !showPlayerSettingsDialog &&
-            !showVideoAdjustmentDialog && !showQueueSheet && !showInfoDialog && !state.isEnded && !locked
+            !showVideoAdjustmentDialog && !showQueueSheet && !showInfoDialog && !showPartyDialog && !state.isEnded && !locked
         ) {
             delay(playerSettings.autoHideSeconds * 1_000L)
             controlsVisible = false
@@ -2468,6 +2469,16 @@ private fun PlayerControlsOverlay(
                 if (playbackQueue.size > 1 || isTvEpisode) {
                     PlayerGlyphButton(EsperGlyph.QUEUE, "Playback queue", onOpenQueue)
                 }
+                if (partyActive) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenParty)
+                            .semantics { contentDescription = "Watch party chat" },
+                        contentAlignment = Alignment.Center,
+                    ) { Text("💬", fontSize = 22.sp) }
+                }
                 PlayerAssetButton(R.drawable.vlc_player_more, "More options", onMoreClick, iconSize = 24.dp)
             }
             Row(
@@ -2646,7 +2657,6 @@ private fun PlayerControlsOverlay(
                 fitLabel = fitMode.label,
                 loopLabel = loopLabel,
                 sleepRemainingMs = sleepRemainingMs,
-                partyActive = partyActive,
                 canMarkWatched = hasLibraryItem,
                 watched = watchState == WatchState.FINISHED,
                 onFrame = {
@@ -2657,7 +2667,6 @@ private fun PlayerControlsOverlay(
                 onSleep = { onMoreDismiss(); onOpenSleep(); onMoreInteraction() },
                 onInfo = { onMoreDismiss(); onOpenInfo(); onMoreInteraction() },
                 onSettings = { onMoreDismiss(); onOpenSettings(); onMoreInteraction() },
-                onParty = { onMoreDismiss(); onOpenParty(); onMoreInteraction() },
                 onToggleWatched = {
                     onSetWatchState(
                         if (watchState == WatchState.FINISHED) WatchState.NONE else WatchState.FINISHED,

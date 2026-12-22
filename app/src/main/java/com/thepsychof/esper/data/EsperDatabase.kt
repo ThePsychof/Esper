@@ -24,7 +24,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         Preference::class,
         PendingWatch::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 abstract class EsperDatabase : RoomDatabase() {
@@ -228,6 +228,14 @@ abstract class EsperDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE SyncRecord ADD COLUMN lastError TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE SyncRecord ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE SyncRecord ADD COLUMN nextRetryAt INTEGER DEFAULT NULL")
+            }
+        }
+
         @Volatile
         private var instance: EsperDatabase? = null
 
@@ -247,6 +255,7 @@ abstract class EsperDatabase : RoomDatabase() {
                     MIGRATION_7_8,
                     MIGRATION_8_9,
                     MIGRATION_9_10,
+                    MIGRATION_10_11,
                 )
                     .build().also { instance = it }
             }

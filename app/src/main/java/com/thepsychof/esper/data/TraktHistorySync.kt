@@ -287,6 +287,52 @@ class TraktHistorySync(
         return TraktSyncSummary(added, updated, existing, skipped, failed, firstError, failedEventIds)
     }
 
+    /** Sends prepared viewings and returns one result per item. The caller saves the flags. */
+    suspend fun push(
+        clientId: String,
+        accessToken: String,
+        items: List<TraktHistoryItem>,
+    ): List<ItemResult> = syncMutex.withLock {
+        if (items.isEmpty()) return@withLock emptyList()
+        val times = items.map { Instant.parse(it.watchedAt) }
+        val remote = (
+            existingHistory?.invoke(clientId.trim(), accessToken.trim())
+                ?: loadHistoryEvents(
+                    clientId.trim(),
+                    accessToken.trim(),
+                    times.min().minusSeconds(86_400).toString(),
+                    times.max().plusSeconds(86_400).toString(),
+                )
+            ).toMutableList()
+        val results = mutableListOf<ItemResult>()
+        for ((index, item) in items.withIndex()) {
+            if (consumeRemoteMatch(remote, item)) {
+                results += ItemResult.AlreadyThere
+                continue
+            }
+            try {
+                val written = request(clientId.trim(), accessToken.trim(), TraktPayload.forItem(item))
+                results += if (written == TraktHistoryWriteResult.EXISTING) {
+                    ItemResult.AlreadyThere
+                } else {
+                    ItemResult.Synced
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: TraktApiUnauthorizedException) {
+                throw error
+            } catch (error: IOException) {
+                val reason = error.message?.take(200) ?: "Trakt is unavailable."
+                repeat(items.size - index) { results += ItemResult.RetryLater(60_000L, reason) }
+                break
+            } catch (error: Exception) {
+                results += ItemResult.Rejected(error.message?.take(200) ?: "Trakt rejected this viewing.")
+            }
+            if (index < items.lastIndex) delay(250)
+        }
+        results
+    }
+
     private suspend fun markFailed(record: SyncRecord?) {
         if (record != null) {
             database.syncRecordDao().upsert(record.copy(state = "failed", completedAt = null))

@@ -36,9 +36,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +61,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.thepsychof.esper.R
 import com.thepsychof.esper.data.SubDlSettings
 import com.thepsychof.esper.ui.SettingsViewModel
+import com.thepsychof.esper.ui.SyncSettingsViewModel
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.theme.EsperColors
@@ -69,8 +72,11 @@ private const val DONATION_BTC_ADDRESS = "bc1q8fxtf2a892rsn0jr94zlev7wttfs9mqcp6
 fun SettingsScreen(
     onOpenLibrary: () -> Unit = {},
     onOpenSync: () -> Unit = {},
+    simklCallback: Uri? = null,
+    onSimklCallbackHandled: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(),
+    syncViewModel: SyncSettingsViewModel = viewModel(),
 ) {
     val context = LocalContext.current
     val versionName = remember {
@@ -86,6 +92,13 @@ fun SettingsScreen(
     var openSection by rememberSaveable { mutableStateOf<String?>(null) }
     fun toggle(id: String) {
         openSection = if (openSection == id) null else id
+    }
+    LaunchedEffect(simklCallback) {
+        if (simklCallback != null) {
+            openSection = "sync"
+            syncViewModel.handleSimklCallback(simklCallback)
+            onSimklCallbackHandled()
+        }
     }
 
     Column(
@@ -152,12 +165,12 @@ fun SettingsScreen(
 
         SettingsSection(
             glyph = EsperGlyph.SYNC,
-            title = "Trakt",
-            summary = "You choose what to upload",
-            expanded = openSection == "trakt",
-            onToggle = { toggle("trakt") },
+            title = "Sync",
+            summary = "Trakt · FlickList · Simkl",
+            expanded = openSection == "sync",
+            onToggle = { toggle("sync") },
         ) {
-            BodyText("Connect your own Trakt account from Sync. Sign-in uses PKCE, credentials are encrypted on this device, and nothing syncs automatically.")
+            SyncProvidersSection(syncViewModel)
             ActionRow(
                 icon = { RowGlyph(EsperGlyph.SYNC) },
                 label = "Open Sync",
@@ -467,6 +480,102 @@ private fun copyDonationAddress(context: Context) {
     // Android 13+ shows its own clipboard confirmation.
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         Toast.makeText(context, "Bitcoin address copied", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun SyncProvidersSection(vm: SyncSettingsViewModel) {
+    val context = LocalContext.current
+    val rows by vm.rows.collectAsStateWithLifecycle()
+    val code by vm.flickListCode.collectAsStateWithLifecycle()
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    val openUri by vm.openUri.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    val error by vm.error.collectAsStateWithLifecycle()
+
+    LaunchedEffect(openUri) {
+        openUri?.let {
+            openLink(context, it.toString())
+            vm.consumeOpenUri()
+        }
+    }
+
+    BodyText(
+        "Turn on one or more services. Sync sends your selected viewings and ratings to every service " +
+            "that is on. It only adds data: nothing on a service is removed, and nothing syncs by itself.",
+    )
+    error?.let { StatusMessage(it, isError = true) }
+    message?.let { StatusMessage(it, isError = false) }
+
+    rows.forEach { row ->
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(EsperColors.SurfaceHigh)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(row.name, color = EsperColors.Text, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        when {
+                            row.connected && row.username != null -> "Connected as ${row.username}"
+                            row.connected -> "Connected"
+                            else -> "Not connected"
+                        },
+                        color = EsperColors.Muted,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                Switch(
+                    checked = row.enabled && row.connected,
+                    enabled = row.connected,
+                    onCheckedChange = { vm.setEnabled(row.id, it) },
+                )
+            }
+            when (row.id) {
+                "trakt" -> if (!row.connected) {
+                    BodyText("Connect Trakt from the Sync page.")
+                }
+                "flicklist" -> {
+                    val pending = code
+                    if (pending != null) {
+                        BodyText("Open ${pending.verificationUri} and enter this code:")
+                        SelectionContainer {
+                            Text(
+                                pending.userCode,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = EsperColors.Cyan,
+                            )
+                        }
+                        Row {
+                            TextButton(onClick = { openLink(context, pending.verificationUri) }) {
+                                Text("Open FlickList")
+                            }
+                            TextButton(onClick = { vm.cancelFlickList() }) { Text("Cancel") }
+                        }
+                    } else if (row.connected) {
+                        TextButton(onClick = { vm.disconnect(row.id) }) { Text("Disconnect") }
+                    } else {
+                        TextButton(
+                            enabled = busy == null,
+                            onClick = { vm.connectFlickList() },
+                        ) { Text("Connect FlickList") }
+                    }
+                }
+                "simkl" -> {
+                    if (row.connected) {
+                        TextButton(onClick = { vm.disconnect(row.id) }) { Text("Disconnect") }
+                    } else {
+                        TextButton(
+                            enabled = busy == null,
+                            onClick = { vm.connectSimkl() },
+                        ) { Text(if (busy == "simkl") "Connecting…" else "Connect Simkl") }
+                    }
+                }
+            }
+        }
     }
 }
 

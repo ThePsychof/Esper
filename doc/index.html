@@ -9,7 +9,7 @@
     <link rel="icon" type="image/png" sizes="48x48" href="../assets/brand/web/favicon-48.png">
     <link rel="apple-touch-icon" href="../assets/brand/web/apple-touch-icon.png">
     <link rel="manifest" href="./site.webmanifest">
-    <title>Esper | Trakt authorization</title>
+    <title>Esper | Account authorization</title>
     <style>
       :root {
         color-scheme: dark;
@@ -176,17 +176,17 @@
     <main>
       <img class="brand" src="../assets/brand/web/pwa-192.png" alt="Esper logo" width="76" height="76">
       <h1 class="brand-name">Esper</h1>
-      <p class="provider">Trakt connection</p>
+      <p class="provider">Account connection</p>
       <div class="indicator" id="indicator" role="status" aria-label="Completing authorization">
         <span class="spinner" aria-hidden="true"></span>
       </div>
       <h2 id="heading">Completing authorization</h2>
       <p class="message" id="message" aria-live="polite">
-        Please wait while Esper checks the Trakt authorization response.
+        Please wait while Esper checks the authorization response.
       </p>
       <button class="return-button" id="return" type="button" hidden>Return to Esper</button>
       <noscript>
-        <p class="message">Return to Esper to finish connecting Trakt. If the connection did not complete, start again from Sync in Esper.</p>
+        <p class="message">Return to Esper to finish connecting your account. If the connection did not complete, start again from Sync in Esper.</p>
       </noscript>
     </main>
     <script>
@@ -200,6 +200,7 @@
             code: codes[0] || "",
             state: states[0] || "",
             error: errors[0] || "",
+            iss: (parameters.get("iss") || "").slice(0, 128),
             hasCode: codes.length === 1 &&
               codes[0].length > 0 &&
               codes[0].length <= 4096 &&
@@ -227,6 +228,7 @@
             const parameters = new URLSearchParams();
             if (includeCode && callback.hasCode) parameters.set("code", callback.code);
             if (callback.hasError) parameters.set("error", callback.error);
+            if (callback.iss) parameters.set("iss", callback.iss);
             parameters.set("state", callback.state);
             window.location.assign(`esper://trakt/callback?${parameters.toString()}`);
           });
@@ -236,19 +238,19 @@
           indicator.dataset.state = "error";
           indicator.setAttribute("aria-label", "Authorization failed");
           heading.textContent = "Authorization was not completed";
-          message.textContent = "Trakt could not authorize this connection. Return to Esper and try connecting again.";
+          message.textContent = "The service could not authorize this connection. Return to Esper and try connecting again.";
           allowReturn(false);
         } else if (callback.hasCode && callback.hasState) {
           indicator.dataset.state = "success";
           indicator.setAttribute("aria-label", "Authorization response received");
           heading.textContent = "Authorization response received";
-          message.textContent = "Tap below to securely finish connecting your Trakt account in Esper.";
+          message.textContent = "Tap below to securely finish connecting your account in Esper.";
           allowReturn(true);
         } else {
           indicator.dataset.state = "error";
           indicator.setAttribute("aria-label", "Authorization response incomplete");
           heading.textContent = "Authorization response incomplete";
-          message.textContent = "This link is missing required authorization details. Start the Trakt connection again from Esper.";
+          message.textContent = "This link is missing required authorization details. Start the connection again from Esper.";
         }
       })();
     </script>

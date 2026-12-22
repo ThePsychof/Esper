@@ -47,12 +47,16 @@ data class TraktWatchEventItem(
     val episode: Episode?,
     val show: TvShow?,
     val state: TraktEventSyncState,
+    val partial: Boolean = false,
+    val flags: List<ProviderFlag> = emptyList(),
 )
 
 data class TraktSyncOverview(
     val events: List<TraktWatchEventItem>,
     val lastSyncAt: Long?,
+    val enabledProviderNames: List<String> = emptyList(),
 ) {
+    val partialCount: Int get() = events.count { it.partial }
     val syncedCount: Int get() = events.count { it.state == TraktEventSyncState.SYNCED }
     val pendingCount: Int get() = events.count { it.state == TraktEventSyncState.PENDING }
     val failedCount: Int get() = events.count { it.state == TraktEventSyncState.FAILED }
@@ -92,13 +96,10 @@ class TraktSyncRepository(
             val episodesByFile = snapshot.episodes.associateBy { it.mediaFileId }
             val showsById = snapshot.shows.associateBy { it.id }
             val seasonsById = snapshot.seasons.associateBy { it.id }
-            val accountId = preferences.firstOrNull {
-                it.key == IntegrationSettingsRepository.TRAKT_ACCOUNT_ID
-            }?.value
-            val operation = accountId?.let(TraktHistorySync::operationForAccount)
-            val traktRecords = records
-                .filter { it.operation == operation && it.entityType == TraktHistorySync.WATCH_EVENT_ENTITY }
-                .associateBy { it.entityId }
+            val enabled = AggregateSyncRules.enabled(preferences)
+            val recordsByEvent = records
+                .filter { it.entityType == TraktHistorySync.WATCH_EVENT_ENTITY }
+                .groupBy { it.entityId }
             val currentTime = now()
             val items = events.map { event ->
                 val episode = episodesByFile[event.mediaFileId]
@@ -130,11 +131,21 @@ class TraktSyncRepository(
                     else -> null
                 }
                 val hasIdentifier = when {
-                    movie != null -> movie.traktIdentifiers().isNotEmpty
-                    episode != null -> show?.traktIdentifiers()?.isNotEmpty == true &&
+                    movie != null -> movie.traktIdentifiers().let { it.tmdbId != null || it.imdbId != null }
+                    episode != null -> show?.tmdbId?.let { it > 0 } == true &&
                         seasonNumber != null && seasonNumber >= 0 && (eventEpisodeNumber ?: 0) > 0
                     else -> false
                 }
+                val flags = AggregateSyncRules.flagsFor(
+                    event.eventId,
+                    enabled,
+                    recordsByEvent[event.eventId].orEmpty(),
+                )
+                val aggregate = AggregateSyncRules.state(
+                    flags,
+                    hasIdentifier,
+                    event.watchedAtUtcMs?.let { it in 1..currentTime } == true,
+                )
                 TraktWatchEventItem(
                     event = event,
                     title = title,
@@ -142,22 +153,27 @@ class TraktSyncRepository(
                     movie = movie,
                     episode = episode,
                     show = show,
-                    state = TraktMovieSyncRules.state(
-                        traktRecords[event.eventId],
-                        hasIdentifier,
-                        event.watchedAtUtcMs?.let { it in 1..currentTime } == true,
-                    ),
+                    state = when (aggregate) {
+                        ViewingSyncState.PENDING, ViewingSyncState.PARTIAL -> TraktEventSyncState.PENDING
+                        ViewingSyncState.SYNCED -> TraktEventSyncState.SYNCED
+                        ViewingSyncState.FAILED -> TraktEventSyncState.FAILED
+                        ViewingSyncState.NEEDS_IDENTIFICATION -> TraktEventSyncState.NEEDS_IDENTIFICATION
+                        ViewingSyncState.NEEDS_TIMESTAMP -> TraktEventSyncState.NEEDS_TIMESTAMP
+                    },
+                    partial = aggregate == ViewingSyncState.PARTIAL,
+                    flags = flags,
                 )
             }
             TraktSyncOverview(
                 events = items.sortedByDescending {
                     it.event.watchedAtUtcMs ?: it.event.createdAt
                 },
-                lastSyncAt = accountId?.let { currentAccount ->
+                lastSyncAt = enabled.mapNotNull { provider ->
                     preferences.firstOrNull {
-                        it.key == TraktHistorySync.lastSyncPreferenceKey(currentAccount)
+                        it.key == SyncKeys.lastSync(provider.info.id, provider.accountId)
                     }?.value?.toLongOrNull()
-                },
+                }.maxOrNull(),
+                enabledProviderNames = enabled.map { it.info.name },
             )
         }
     }

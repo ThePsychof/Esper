@@ -828,7 +828,6 @@ internal fun ToolsPanel(
     fitLabel: String,
     loopLabel: String,
     sleepRemainingMs: Long?,
-    partyActive: Boolean,
     canMarkWatched: Boolean,
     watched: Boolean,
     onFrame: () -> Unit,
@@ -836,7 +835,6 @@ internal fun ToolsPanel(
     onSleep: () -> Unit,
     onInfo: () -> Unit,
     onSettings: () -> Unit,
-    onParty: () -> Unit,
     onToggleWatched: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -870,13 +868,6 @@ internal fun ToolsPanel(
                 EsperIcon(EsperGlyph.SETTINGS, null, Modifier.size(20.dp), tint)
             },
         )
-        if (partyActive) {
-            add(
-                ToolEntry("Party chat", "Messages and reactions", true, onParty) { _ ->
-                    Text("💬", fontSize = 16.sp)
-                },
-            )
-        }
         if (canMarkWatched) {
             add(
                 ToolEntry(

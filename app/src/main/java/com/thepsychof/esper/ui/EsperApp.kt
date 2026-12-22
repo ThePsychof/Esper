@@ -110,6 +110,8 @@ import com.thepsychof.esper.ui.screens.WatchPartyScreen
 
 private data class AppDestination(val route: String, val label: String, val icon: EsperGlyph)
 
+private data class PendingDelete(val fileIds: List<Long>, val name: String, val isShow: Boolean)
+
 private val destinations = listOf(
     AppDestination("movies", "Movies", EsperGlyph.MOVIE),
     AppDestination("home", "Home", EsperGlyph.HOME),
@@ -229,29 +231,54 @@ fun EsperApp(
         currentDestination?.route?.startsWith("details") == true
     var playerFullscreen by remember { mutableStateOf(false) }
     var pendingTraktCallback by remember { mutableStateOf<Uri?>(null) }
-    var pendingDelete by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var pendingSimklCallback by remember { mutableStateOf<Uri?>(null) }
+    val appContext = LocalContext.current.applicationContext
+    var pendingDelete by remember { mutableStateOf<PendingDelete?>(null) }
     val browseViewModel: BrowseViewModel = viewModel()
     DisposableEffect(Unit) {
-        MediaDeleteRequests.handler = { fileId, name -> pendingDelete = fileId to name }
-        onDispose { MediaDeleteRequests.handler = { _, _ -> } }
+        MediaDeleteRequests.handler = { fileId, name ->
+            pendingDelete = PendingDelete(listOf(fileId), name, isShow = false)
+        }
+        MediaDeleteRequests.showHandler = { fileIds, name ->
+            pendingDelete = PendingDelete(fileIds, name, isShow = true)
+        }
+        onDispose {
+            MediaDeleteRequests.handler = { _, _ -> }
+            MediaDeleteRequests.showHandler = { _, _ -> }
+        }
     }
-    pendingDelete?.let { (fileId, name) ->
-        PlayerDialog(
+    pendingDelete?.let { request ->
+        androidx.compose.material3.AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text("Delete this video from your phone?") },
+            containerColor = EsperColors.Surface,
+            titleContentColor = EsperColors.Error,
+            textContentColor = EsperColors.Text,
+            title = {
+                Text(
+                    "Delete forever?",
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
             text = {
                 Text(
-                    "\"$name\" will be permanently deleted from storage, along with the subtitles " +
-                        "downloaded for it. Your watch history stays, and it can still be synced to Trakt.",
+                    if (request.isShow) {
+                        "All ${request.fileIds.size} episodes of \"${request.name}\" will be erased from your phone."
+                    } else {
+                        "\"${request.name}\" will be erased from your phone."
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         pendingDelete = null
-                        browseViewModel.deleteMedia(fileId)
+                        request.fileIds.forEach { browseViewModel.deleteMedia(it) }
                     },
-                ) { Text("Delete", color = EsperColors.Error) }
+                ) { Text("Delete", color = EsperColors.Error, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } },
         )
@@ -320,10 +347,19 @@ fun EsperApp(
     }
 
     LaunchedEffect(traktAuthorizationCallback) {
-        if (traktAuthorizationCallback != null) {
-            pendingTraktCallback = traktAuthorizationCallback
-            if (currentDestination?.route != "sync") {
-                openRootDestination("sync")
+        val callback = traktAuthorizationCallback
+        if (callback != null) {
+            if (isSimklCallback(appContext, callback)) {
+                pendingSimklCallback = callback
+                if (currentDestination?.route != "settings") {
+                    openRootDestination("settings")
+                }
+                onTraktCallbackHandled()
+            } else {
+                pendingTraktCallback = callback
+                if (currentDestination?.route != "sync") {
+                    openRootDestination("sync")
+                }
             }
         }
     }
@@ -548,6 +584,8 @@ fun EsperApp(
                 SettingsScreen(
                     onOpenLibrary = { navController.navigate("library") },
                     onOpenSync = { navController.navigate("sync") { launchSingleTop = true } },
+                    simklCallback = pendingSimklCallback,
+                    onSimklCallbackHandled = { pendingSimklCallback = null },
                 )
             }
             composable("sync") {
