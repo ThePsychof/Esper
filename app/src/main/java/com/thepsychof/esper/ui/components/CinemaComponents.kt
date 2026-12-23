@@ -182,41 +182,6 @@ fun ArtworkImage(
                     contentScale = contentScale,
                 )
             }
-            if (isFallback && showFallbackTitle && request.layout != TitleCardLayout.PORTRAIT) {
-                FallbackTitleOverlay(request)
-            }
-        }
-    }
-}
-
-@Composable
-private fun FallbackTitleOverlay(request: ArtworkRequest) {
-    val portrait = request.layout == TitleCardLayout.PORTRAIT
-    val accent = Color(NeonTitleCardRenderer.accentArgb(request.title))
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(horizontal = if (portrait) 12.dp else 32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            request.title,
-            style = if (portrait) MaterialTheme.typography.titleSmall else MaterialTheme.typography.headlineSmall,
-            color = EsperColors.Text,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            maxLines = if (portrait) 5 else 3,
-            overflow = TextOverflow.Ellipsis,
-        )
-        request.episodeNumber?.let { number ->
-            Text(
-                "EP ${number.toString().padStart(2, '0')}",
-                modifier = Modifier.padding(top = 6.dp),
-                style = MaterialTheme.typography.labelLarge,
-                color = accent,
-                fontWeight = FontWeight.Bold,
-            )
         }
     }
 }
