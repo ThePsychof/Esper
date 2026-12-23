@@ -124,6 +124,10 @@ internal fun matchTmdbCandidate(
             return TmdbCandidateMatch(candidate, ambiguous = false)
         }
     }
+    val only = candidates.singleOrNull()
+    if (only != null && (year == null || only.year == null || only.year == year)) {
+        return TmdbCandidateMatch(only, ambiguous = false)
+    }
     return TmdbCandidateMatch(candidate = null, ambiguous = true)
 }
 
@@ -322,6 +326,7 @@ class MetadataRepository(
             val candidate = match.candidate ?: return FileMetadataIdentificationResult.NO_CONFIDENT_MATCH
             database.tvShowDao().update(
                 show.copy(
+                    title = candidate.title,
                     tmdbId = candidate.id,
                     overview = candidate.overview,
                     posterPath = candidate.posterPath,
@@ -371,6 +376,8 @@ class MetadataRepository(
             if (movie.tmdbId != null) return@withTransaction false
             dao.update(
                 movie.copy(
+                    title = candidate.title,
+                    year = candidate.year ?: movie.year,
                     tmdbId = candidate.id,
                     overview = candidate.overview,
                     posterPath = candidate.posterPath,
@@ -415,6 +422,7 @@ class MetadataRepository(
             }
             dao.update(
                 show.copy(
+                    title = candidate.title,
                     tmdbId = candidate.id,
                     overview = candidate.overview,
                     posterPath = candidate.posterPath,
@@ -430,7 +438,7 @@ class MetadataRepository(
         onProgress: (MetadataIdentificationProgress) -> Unit,
     ): MetadataIdentificationResult {
         val availableFiles = database.mediaFileDao().getAvailable()
-        val automaticFileIds = automaticIdentificationFileIds(availableFiles)
+        val automaticFileIds = availableFiles.mapTo(hashSetOf()) { it.id }
         val pendingMovies = database.movieDao().getAll()
             .filter { it.tmdbId == null && it.mediaFileId in automaticFileIds }
             .map { PendingLookup(it.id, MediaKind.MOVIE, it.title, it.year) }

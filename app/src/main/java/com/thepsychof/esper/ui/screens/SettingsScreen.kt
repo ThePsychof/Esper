@@ -55,6 +55,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -72,8 +74,8 @@ private const val DONATION_BTC_ADDRESS = "bc1q8fxtf2a892rsn0jr94zlev7wttfs9mqcp6
 fun SettingsScreen(
     onOpenLibrary: () -> Unit = {},
     onOpenSync: () -> Unit = {},
-    simklCallback: Uri? = null,
-    onSimklCallbackHandled: () -> Unit = {},
+    providerCallback: Uri? = null,
+    onProviderCallbackHandled: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(),
     syncViewModel: SyncSettingsViewModel = viewModel(),
@@ -93,11 +95,11 @@ fun SettingsScreen(
     fun toggle(id: String) {
         openSection = if (openSection == id) null else id
     }
-    LaunchedEffect(simklCallback) {
-        if (simklCallback != null) {
+    LaunchedEffect(providerCallback) {
+        if (providerCallback != null) {
             openSection = "sync"
-            syncViewModel.handleSimklCallback(simklCallback)
-            onSimklCallbackHandled()
+            syncViewModel.handleProviderCallback(providerCallback)
+            onProviderCallbackHandled()
         }
     }
 
@@ -147,7 +149,7 @@ fun SettingsScreen(
             expanded = openSection == "subtitles",
             onToggle = { toggle("subtitles") },
         ) {
-            BodyText("Esper remembers your audio language and any subtitle file you add. Automatic subtitle search is not available yet.")
+            BodyText("Esper remembers your audio language and any subtitle file you add. For online subtitle search, add your SubDL key under API keys.")
         }
 
         SettingsSection(
@@ -418,6 +420,7 @@ private fun SubDlKeyEditor() {
     val context = LocalContext.current
     var savedKey by remember { mutableStateOf(SubDlSettings.readKey(context)) }
     var keyInput by rememberSaveable { mutableStateOf(savedKey) }
+    var showKey by remember { mutableStateOf(false) }
     BodyText(
         "Esper uses SubDL for online subtitle search. Create a free account on subdl.com, open the API " +
             "page of your account, copy your API key and paste it here. The key stays on this phone, " +
@@ -439,6 +442,10 @@ private fun SubDlKeyEditor() {
         singleLine = true,
         label = { Text("SubDL API key") },
         modifier = Modifier.fillMaxWidth(),
+        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") }
+        },
     )
     Row {
         TextButton(
@@ -492,6 +499,23 @@ private fun SyncProvidersSection(vm: SyncSettingsViewModel) {
     val openUri by vm.openUri.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
+    var disconnectId by remember { mutableStateOf<String?>(null) }
+
+    disconnectId?.let { id ->
+        val name = rows.firstOrNull { it.id == id }?.name ?: "this service"
+        PlayerDialog(
+            onDismissRequest = { disconnectId = null },
+            title = { Text("Disconnect $name?") },
+            text = { Text("You'll need to sign in again to sync with it. Your local history stays.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.disconnect(id)
+                    disconnectId = null
+                }) { Text("Disconnect", color = EsperColors.Error) }
+            },
+            dismissButton = { TextButton(onClick = { disconnectId = null }) { Text("Cancel") } },
+        )
+    }
 
     LaunchedEffect(openUri) {
         openUri?.let {
@@ -516,6 +540,21 @@ private fun SyncProvidersSection(vm: SyncSettingsViewModel) {
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val logo = when (row.id) {
+                    "trakt" -> R.drawable.trakt_logo
+                    "flicklist" -> R.drawable.flicklist_logo
+                    "simkl" -> R.drawable.simkl_logo
+                    else -> null
+                }
+                if (logo != null) {
+                    Image(
+                        painter = painterResource(logo),
+                        contentDescription = null,
+                        modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
+                        contentScale = ContentScale.Fit,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
                 Column(Modifier.weight(1f)) {
                     Text(row.name, color = EsperColors.Text, style = MaterialTheme.typography.titleSmall)
                     Text(
@@ -535,8 +574,13 @@ private fun SyncProvidersSection(vm: SyncSettingsViewModel) {
                 )
             }
             when (row.id) {
-                "trakt" -> if (!row.connected) {
-                    BodyText("Connect Trakt from the Sync page.")
+                "trakt" -> if (row.connected) {
+                    TextButton(onClick = { disconnectId = row.id }) { Text("Disconnect") }
+                } else {
+                    TextButton(
+                        enabled = busy == null,
+                        onClick = { vm.connectTrakt() },
+                    ) { Text(if (busy == "trakt") "Connecting…" else "Connect Trakt") }
                 }
                 "flicklist" -> {
                     val pending = code
@@ -556,7 +600,7 @@ private fun SyncProvidersSection(vm: SyncSettingsViewModel) {
                             TextButton(onClick = { vm.cancelFlickList() }) { Text("Cancel") }
                         }
                     } else if (row.connected) {
-                        TextButton(onClick = { vm.disconnect(row.id) }) { Text("Disconnect") }
+                        TextButton(onClick = { disconnectId = row.id }) { Text("Disconnect") }
                     } else {
                         TextButton(
                             enabled = busy == null,
@@ -566,7 +610,7 @@ private fun SyncProvidersSection(vm: SyncSettingsViewModel) {
                 }
                 "simkl" -> {
                     if (row.connected) {
-                        TextButton(onClick = { vm.disconnect(row.id) }) { Text("Disconnect") }
+                        TextButton(onClick = { disconnectId = row.id }) { Text("Disconnect") }
                     } else {
                         TextButton(
                             enabled = busy == null,

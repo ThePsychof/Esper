@@ -35,6 +35,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import com.thepsychof.esper.data.BrowseRepository
+import com.thepsychof.esper.data.DatabaseProvider
+import com.thepsychof.esper.data.matchTmdbCandidate
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
@@ -165,9 +173,22 @@ fun MediaDetailsScreen(
         show != null -> show.tmdbId == null
         else -> false
     }
-    var manualMetadataTitle by remember(entry.file.id) { mutableStateOf(title) }
+    var manualMetadataTitle by remember(entry.file.id, title) { mutableStateOf(title) }
     var menuOpen by remember { mutableStateOf(false) }
     val quickSync: QuickSyncViewModel = viewModel()
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var searchRequested by remember(entry.file.id) { mutableStateOf(false) }
+    var rematching by remember(entry.file.id) { mutableStateOf(false) }
+
+    LaunchedEffect(candidates[metadataKey], loadingKey) {
+        val results = candidates[metadataKey]
+        if (!searchRequested || loadingKey == metadataKey || results == null) return@LaunchedEffect
+        searchRequested = false
+        if (rematching || error != null) return@LaunchedEffect
+        matchTmdbCandidate(manualMetadataTitle, entry.movie?.year, results).candidate
+            ?.let { viewModel.choose(entry, it) }
+    }
 
     LazyColumn(modifier.fillMaxSize()) {
         item {
@@ -342,6 +363,16 @@ fun MediaDetailsScreen(
                         else -> null
                     }
                     if (ratingKey != null) RatingButton(ratingKey, title)
+                    if (!deleted && (entry.movie?.tmdbId != null || show?.tmdbId != null)) {
+                        TextButton(
+                            onClick = {
+                                rematching = true
+                                scope.launch {
+                                    BrowseRepository(DatabaseProvider.get(context)).clearMatch(entry)
+                                }
+                            },
+                        ) { Text("Wrong match?") }
+                    }
                 }
                 if (canManuallyMatch) {
                     OutlinedTextField(
@@ -359,7 +390,10 @@ fun MediaDetailsScreen(
                 ) {
                     if (canManuallyMatch) {
                         OutlinedButton(
-                            onClick = { viewModel.search(entry, manualMetadataTitle) },
+                            onClick = {
+                                searchRequested = true
+                                viewModel.search(entry, manualMetadataTitle)
+                            },
                             enabled = loadingKey != metadataKey && manualMetadataTitle.isNotBlank(),
                         ) {
                             if (loadingKey == metadataKey) CircularProgressIndicator(Modifier.size(16.dp))

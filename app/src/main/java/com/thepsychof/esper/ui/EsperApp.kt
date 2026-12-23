@@ -231,7 +231,7 @@ fun EsperApp(
         currentDestination?.route?.startsWith("details") == true
     var playerFullscreen by remember { mutableStateOf(false) }
     var pendingTraktCallback by remember { mutableStateOf<Uri?>(null) }
-    var pendingSimklCallback by remember { mutableStateOf<Uri?>(null) }
+    var pendingProviderCallback by remember { mutableStateOf<Uri?>(null) }
     val appContext = LocalContext.current.applicationContext
     var pendingDelete by remember { mutableStateOf<PendingDelete?>(null) }
     val browseViewModel: BrowseViewModel = viewModel()
@@ -349,18 +349,12 @@ fun EsperApp(
     LaunchedEffect(traktAuthorizationCallback) {
         val callback = traktAuthorizationCallback
         if (callback != null) {
-            if (isSimklCallback(appContext, callback)) {
-                pendingSimklCallback = callback
-                if (currentDestination?.route != "settings") {
-                    openRootDestination("settings")
-                }
-                onTraktCallbackHandled()
-            } else {
-                pendingTraktCallback = callback
-                if (currentDestination?.route != "sync") {
-                    openRootDestination("sync")
-                }
+            // Settings → Sync finishes every sign-in (Trakt, Simkl) and tells them apart itself.
+            pendingProviderCallback = callback
+            if (currentDestination?.route != "settings") {
+                openRootDestination("settings")
             }
+            onTraktCallbackHandled()
         }
     }
 
@@ -584,8 +578,8 @@ fun EsperApp(
                 SettingsScreen(
                     onOpenLibrary = { navController.navigate("library") },
                     onOpenSync = { navController.navigate("sync") { launchSingleTop = true } },
-                    simklCallback = pendingSimklCallback,
-                    onSimklCallbackHandled = { pendingSimklCallback = null },
+                    providerCallback = pendingProviderCallback,
+                    onProviderCallbackHandled = { pendingProviderCallback = null },
                 )
             }
             composable("sync") {

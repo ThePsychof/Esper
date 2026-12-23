@@ -71,7 +71,7 @@ Check for new Esper releases and download and install updates from inside the ap
 - Your original video files stay where they are. Esper scans only the folders you select.
 - Your library data, playback positions, and watch status are stored locally on your device.
 - For metadata matching, Esper can send a title and year to TMDB and retrieve metadata and artwork. It does not send your video files or folder paths.
-- Trakt synchronization is manual and upload-only. Your viewing history is sent when you choose to sync; Esper does not sync it in the background.
+- Trakt, Simkl, and FlickList synchronization is manual and upload-only. Your viewing history is sent when you choose to sync; Esper does not sync it in the background.
 - Watch parties operate on your local Wi-Fi network and do not use an Esper-hosted server.
 
 ## Integrations
@@ -79,7 +79,9 @@ Check for new Esper releases and download and install updates from inside the ap
 | Service | What it provides | Availability |
 | --- | --- | --- |
 | **TMDB** | Movie and TV metadata, posters, and backdrops. A TMDB account is not required. | Available in builds configured with a TMDB API key. |
-| **Trakt** | Account connection and manual, upload-only synchronization of completed, identified movies and episodes. | Connect your account in Esper. If authorization leaves the browser open, tap **Return to Esper** on the callback page. |
+| **Trakt** | Account connection and manual, upload-only synchronization of watch history and ratings for identified movies and episodes. | Connect your account in Esper. If authorization leaves the browser open, tap **Return to Esper** on the callback page. |
+| **Simkl** | Account connection and manual, upload-only synchronization of watch history and ratings for identified movies and episodes. | Connect your account in Esper. |
+| **FlickList** | Account connection and manual, upload-only synchronization of watch history and ratings for identified movies, episodes, and shows. | Connect your account in Esper. |
 | **Letterboxd** | CSV export of your movie diary for review or import elsewhere. | Export only; direct synchronization is not available. |
 | **SubDL** | Online subtitle search and downloads. | Available through the online subtitles feature. |
 
@@ -102,14 +104,16 @@ Esper is independently developed.
 ### Integrations
 
 - [TMDB](https://www.themoviedb.org/) — movie and TV metadata and artwork.
-- [Trakt](https://trakt.tv/) — watch-history integration.
+- [Trakt](https://trakt.tv/) — watch-history and ratings integration.
+- [Simkl](https://simkl.com/) — watch-history and ratings integration.
+- [FlickList](https://flicklist.tv/) — watch-history and ratings integration.
 - [Letterboxd](https://letterboxd.com/) — movie diary export.
 - [SubDL](https://subdl.com/) — online subtitles.
 
-This product uses the TMDB API, Trakt, and SubDL services.
+This product uses the TMDB API, Trakt, Simkl, FlickList, and SubDL services.
 
 Esper uses Trakt but is not endorsed or certified by Trakt.
 
-Esper is not endorsed or certified by TMDB or SubDL.
+Esper is not endorsed or certified by TMDB, Simkl, FlickList, or SubDL.
 
 Esper is distributed under the [GNU General Public License v3.0](./LICENSE). Third-party license texts are available in [`prebuilt/ffmpeg/licenses`](./prebuilt/ffmpeg/licenses).

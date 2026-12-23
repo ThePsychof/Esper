@@ -14,6 +14,7 @@ import com.thepsychof.esper.data.Preference
 import com.thepsychof.esper.data.ProviderCatalog
 import com.thepsychof.esper.data.SimklProvider
 import com.thepsychof.esper.data.SyncKeys
+import com.thepsychof.esper.data.TraktOAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,9 +24,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 
 /** True when this callback answers a Simkl sign-in that Esper started. */
-suspend fun isSimklCallback(context: Context, uri: Uri): Boolean {
+suspend fun isproviderCallback(context: Context, uri: Uri): Boolean {
     val database = DatabaseProvider.get(context)
     return SimklProvider(
         database,
@@ -81,6 +83,66 @@ class SyncSettingsViewModel(application: Application) : AndroidViewModel(applica
     private val _error = MutableStateFlow<String?>(null)
     val error = _error.asStateFlow()
     private var signInJob: Job? = null
+    private val oauth = TraktOAuth(settings, BuildConfig.TRAKT_CLIENT_ID, BuildConfig.TRAKT_REDIRECT_URI)
+    private val traktMutex = Mutex()
+    private val handledCallbacks = HashSet<String>()
+
+    init {
+        viewModelScope.launch {
+            try {
+                val pending = settings.getPending(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK)
+                if (!pending.isNullOrBlank() && handledCallbacks.add(pending)) {
+                    finishTrakt(Uri.parse(pending))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _error.value = error.message ?: "Could not resume the Trakt sign-in."
+            }
+        }
+    }
+
+    fun connectTrakt() = viewModelScope.launch {
+        clearNotices()
+        try {
+            if (!oauth.isRedirectConfigured) {
+                _error.value = "Trakt connection needs a valid HTTPS callback URL. Configure traktRedirectUri for this build."
+                return@launch
+            }
+            _openUri.value = oauth.authorizationUri()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _error.value = error.message ?: "Could not open Trakt authentication."
+        }
+    }
+
+    private suspend fun finishTrakt(callback: Uri) {
+        if (!traktMutex.tryLock()) return
+        _busy.value = "trakt"
+        var persisted = false
+        try {
+            settings.setPending(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK, callback.toString())
+            persisted = true
+            val account = oauth.completeAuthorization(callback)
+            database.preferenceDao().upsert(
+                Preference(SyncKeys.enabled("trakt"), "true", System.currentTimeMillis()),
+            )
+            _message.value = "Connected to Trakt as @${account.username}."
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _error.value = error.message ?: "Trakt authentication failed."
+        } finally {
+            if (persisted) {
+                runCatching {
+                    settings.setPending(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK, "")
+                }
+            }
+            _busy.value = null
+            traktMutex.unlock()
+        }
+    }
 
     private fun clearNotices() {
         _message.value = null
@@ -133,8 +195,13 @@ class SyncSettingsViewModel(application: Application) : AndroidViewModel(applica
         _openUri.value = null
     }
 
-    fun handleSimklCallback(uri: Uri) = viewModelScope.launch {
+    fun handleProviderCallback(uri: Uri) = viewModelScope.launch {
+        if (!handledCallbacks.add(uri.toString())) return@launch
         clearNotices()
+        if (!simkl.ownsCallback(uri)) {
+            finishTrakt(uri)
+            return@launch
+        }
         _busy.value = "simkl"
         try {
             val user = simkl.completeAuthorization(uri)
@@ -152,6 +219,7 @@ class SyncSettingsViewModel(application: Application) : AndroidViewModel(applica
         clearNotices()
         try {
             when (id) {
+                "trakt" -> oauth.disconnect()
                 "flicklist" -> flickList.disconnect()
                 "simkl" -> simkl.disconnect()
             }

@@ -89,7 +89,7 @@ fun UnidentifiedScreen(
         }
         item {
             Text(
-                "These watches have no TMDB match yet, so Trakt can't sync them. Retry, edit the title, " +
+                "These watches have no TMDB match yet, so they can't sync. Retry, edit the title, " +
                     "or add the TMDB ID. They keep working even after the video is deleted from your phone.",
                 style = MaterialTheme.typography.bodySmall,
                 color = EsperColors.Muted,
@@ -124,7 +124,7 @@ fun UnidentifiedScreen(
                     if (row.pending != null) {
                         "\"${row.title}\" will be removed. It was never added to your history."
                     } else {
-                        "This removes only this viewing from local history. It does not touch Trakt."
+                        "This removes only this viewing from local history. It does not touch your sync services."
                     },
                 )
             },
@@ -239,7 +239,14 @@ private fun UnidentifiedEditDialog(
         scope.launch {
             try {
                 results = viewModel.searchCandidates(title.trim(), year, isMovie)
-                if (results.isEmpty()) error = "No matches found. Try a different title."
+                val match = com.thepsychof.esper.data
+                    .matchTmdbCandidate(title.trim(), year, results).candidate
+                if (match != null && episodeOk) {
+                    viewModel.choose(row, match, season, episode, isMovie)
+                    onDismiss()
+                } else if (results.isEmpty()) {
+                    error = "No matches found. Try a different title."
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -310,7 +317,7 @@ private fun UnidentifiedEditDialog(
                     }
                 }
                 TextButton(onClick = { search() }, enabled = !searching && title.isNotBlank()) {
-                    Text(if (searching) "Searching…" else "Search TMDB")
+                    Text(if (searching) "Searching…" else "Find match")
                 }
                 error?.let {
                     Text(it, color = EsperColors.Error, style = MaterialTheme.typography.bodySmall)

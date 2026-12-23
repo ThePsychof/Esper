@@ -6,6 +6,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.res.painterResource
 import com.thepsychof.esper.R
@@ -155,8 +157,12 @@ fun SyncScreen(
             titles = overview.events.associate { it.event.eventId to it.title },
             onBack = { showErrors = false },
             onRetry = { ids ->
-                ids.forEach { viewModel.setEventSelected(it, true) }
-                showErrors = false
+                if (!syncing && !bulkDeleting) {
+                    viewModel.selectAllEvents(false)
+                    ids.forEach { viewModel.setEventSelected(it, true) }
+                    viewModel.syncSelectedEvents()
+                    showErrors = false
+                }
             },
             modifier = modifier,
         )
@@ -209,17 +215,6 @@ fun SyncScreen(
             }
         }
         item {
-            TraktAccountCard(
-                connected = connected,
-                username = username,
-                connecting = connecting,
-                callbackReady = viewModel.callbackReady,
-                callbackIssue = viewModel.callbackIssue,
-                onConnect = viewModel::connect,
-                onDisconnect = viewModel::disconnect,
-            )
-        }
-        item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     if (overview.enabledProviderNames.isEmpty()) {
@@ -243,27 +238,52 @@ fun SyncScreen(
                         color = EsperColors.Violet,
                     )
                 }
-                if (errorRows.isNotEmpty()) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "${errorRows.size} sync error${if (errorRows.size == 1) "" else "s"}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = EsperColors.Error,
-                        )
-                        TextButton(onClick = { showErrors = true }) { Text("View") }
-                    }
-                }
             }
         }
         item {
+            fun isSelected(state: TraktEventSyncState): Boolean {
+                val ids = visibleEvents
+                    .filter { it.state == state }
+                    .map { it.event.eventId }
+                    .toSet()
+                return ids.isNotEmpty() && ids == selectedEventIds
+            }
+            fun toggleSelection(state: TraktEventSyncState) {
+                if (syncing || bulkDeleting) return
+                val ids = visibleEvents
+                    .filter { it.state == state }
+                    .map { it.event.eventId }
+                    .toSet()
+                val alreadySelected = ids == selectedEventIds
+                viewModel.selectAllEvents(false)
+                if (!alreadySelected) {
+                    ids.forEach { viewModel.setEventSelected(it, true) }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SyncStatCard("SYNCED", overview.syncedCount, Modifier.weight(1f), EsperColors.Cyan)
-                SyncStatCard("PENDING", overview.pendingCount, Modifier.weight(1f), EsperColors.Violet)
-                SyncStatCard("FAILED", overview.failedCount, Modifier.weight(1f), EsperColors.Error)
+                SyncStatCard(
+                    "SYNCED",
+                    overview.syncedCount,
+                    Modifier.weight(1f),
+                    EsperColors.Cyan,
+                    onClick = { toggleSelection(TraktEventSyncState.SYNCED) },
+                    selected = isSelected(TraktEventSyncState.SYNCED),
+                )
+                SyncStatCard(
+                    "PENDING",
+                    overview.pendingCount,
+                    Modifier.weight(1f),
+                    EsperColors.Violet,
+                    onClick = { toggleSelection(TraktEventSyncState.PENDING) },
+                    selected = isSelected(TraktEventSyncState.PENDING),
+                )
+                SyncStatCard(
+                    "FAILED",
+                    maxOf(overview.failedCount, errorRows.map { it.eventId }.distinct().size),
+                    Modifier.weight(1f),
+                    EsperColors.Error,
+                    onClick = { showErrors = true },
+                )
             }
         }
         item {
@@ -331,7 +351,14 @@ fun SyncScreen(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                 }
-                                Text(if (syncing) "Syncing" else "Sync", color = EsperColors.Background)
+                                Text(
+                                    when {
+                                        syncing -> "Syncing"
+                                        selectedEventIds.isNotEmpty() -> "Sync (${selectedEventIds.size})"
+                                        else -> "Sync"
+                                    },
+                                    color = EsperColors.Background,
+                                )
                             }
                         }
                     }
@@ -482,7 +509,7 @@ fun SyncScreen(
             text = {
                 Text(
                     "Delete $count selected viewing${if (count == 1) "" else "s"} from local history? " +
-                        "This does not remove anything from Trakt.",
+                        "This does not remove anything from your sync services.",
                 )
             },
             confirmButton = {
@@ -585,7 +612,10 @@ private fun TraktWatchEventRow(
 ) {
     val canSelect = item.state.canSelectForSync
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = canSelect) { onSelectedChange(!selected) },
         colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
         shape = RoundedCornerShape(16.dp),
     ) {
@@ -634,18 +664,19 @@ private fun TraktWatchEventRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
-                    TextButton(
-                        onClick = onEditTime,
+                    IconAction(
+                        EsperGlyph.EDIT,
+                        if (item.event.watchedAtUtcMs == null) "Set watch time" else "Edit watch time",
+                        onEditTime,
                         enabled = item.state != TraktEventSyncState.SYNCED,
-                    ) {
-                        Text(if (item.event.watchedAtUtcMs == null) "Set time" else "Edit time")
-                    }
-                    TextButton(
-                        onClick = onDelete,
+                    )
+                    IconAction(
+                        EsperGlyph.TRASH,
+                        "Delete viewing",
+                        onDelete,
+                        tint = EsperColors.Error,
                         enabled = deleteEnabled,
-                    ) {
-                        Text("Delete", color = EsperColors.Error)
-                    }
+                    )
                     val ratingKey = when {
                         item.episode != null -> TraktRatings.episodeKey(
                             item.event.mediaFileId,
@@ -677,9 +708,16 @@ private fun SyncStatCard(
     value: Int,
     modifier: Modifier,
     color: androidx.compose.ui.graphics.Color,
+    onClick: (() -> Unit)? = null,
+    selected: Boolean = false,
 ) {
     Card(
-        modifier = modifier,
+        border = if (selected) BorderStroke(2.dp, color) else null,
+        modifier = if (onClick != null) {
+            modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
+        } else {
+            modifier
+        },
         colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
         shape = RoundedCornerShape(16.dp),
     ) {
@@ -717,7 +755,7 @@ private fun SyncErrorsScreen(
                 TextButton(onClick = onBack) { Text("Back") }
                 Text("Sync errors", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Retry selects these viewings on the Sync page. Press Sync there to send them again. " +
+                    "Retry sends these viewings again right away. " +
                         "Services that already have a viewing are skipped.",
                     style = MaterialTheme.typography.bodySmall,
                     color = EsperColors.Muted,

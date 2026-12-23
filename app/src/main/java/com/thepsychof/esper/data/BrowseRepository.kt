@@ -1,6 +1,8 @@
 package com.thepsychof.esper.data
 
 import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import java.util.Locale
@@ -196,6 +198,17 @@ class BrowseRepository(private val database: EsperDatabase) {
             }
             database.mediaFileDao().upsertAll(listOf(file.copy(identificationLocked = true)))
         }
+        if (validated.kind != MediaKind.UNKNOWN) {
+            try {
+                withTimeoutOrNull(8_000) {
+                    MetadataRepository(database).retryFileIdentification(mediaFileId)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Offline: the name is saved and the next library identification matches it.
+            }
+        }
     }
 
     private suspend fun identifyFromFilename(file: MediaFile, force: Boolean = false) {
@@ -282,7 +295,8 @@ class BrowseRepository(private val database: EsperDatabase) {
                     shows.findByNormalizedTitle(normalizedTitle)?.id
                         ?: shows.insert(TvShow(title = title, normalizedTitle = normalizedTitle))
                 } else {
-                    shows.upsert(TvShow(title = title, normalizedTitle = normalizedTitle))
+                    shows.findByNormalizedTitle(normalizedTitle)?.id
+                        ?: shows.insert(TvShow(title = title, normalizedTitle = normalizedTitle))
                 }
                 val seasonNumber = parsed.season ?: return
                 val seasonId = seasons.upsert(Season(tvShowId = showId, seasonNumber = seasonNumber))
@@ -300,6 +314,42 @@ class BrowseRepository(private val database: EsperDatabase) {
                 )
             }
             MediaKind.UNKNOWN -> Unit
+        }
+    }
+
+    suspend fun clearMatch(entry: BrowseEntry) = database.withTransaction {
+        val parsed = FilenameParser.parse(entry.file.displayName)
+        entry.movie?.let { movie ->
+            database.movieDao().update(
+                movie.copy(
+                    title = parsed.title ?: movie.title,
+                    year = parsed.year,
+                    tmdbId = null,
+                    overview = null,
+                    posterPath = null,
+                    backdropPath = null,
+                    releaseDate = null,
+                    metadataUpdatedAt = null,
+                    imdbId = null,
+                    traktId = null,
+                ),
+            )
+        }
+        entry.show?.let { show ->
+            database.tvShowDao().update(
+                show.copy(
+                    title = parsed.title ?: show.title,
+                    tmdbId = null,
+                    overview = null,
+                    posterPath = null,
+                    backdropPath = null,
+                    firstAirDate = null,
+                    metadataUpdatedAt = null,
+                ),
+            )
+            database.episodeDao().getForShow(show.id).forEach { episode ->
+                database.episodeDao().update(episode.copy(title = null, stillPath = null))
+            }
         }
     }
 

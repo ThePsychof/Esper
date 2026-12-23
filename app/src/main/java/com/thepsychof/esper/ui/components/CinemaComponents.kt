@@ -182,7 +182,7 @@ fun ArtworkImage(
                     contentScale = contentScale,
                 )
             }
-            if (isFallback && showFallbackTitle) {
+            if (isFallback && showFallbackTitle && request.layout != TitleCardLayout.PORTRAIT) {
                 FallbackTitleOverlay(request)
             }
         }

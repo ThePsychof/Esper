@@ -111,18 +111,6 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
                 }?.value
             }
         }
-        viewModelScope.launch {
-            try {
-                val pendingCallback = settings.getPending(IntegrationSettingsRepository.TRAKT_PENDING_CALLBACK)
-                if (!pendingCallback.isNullOrBlank()) {
-                    handleAuthorizationCallback(Uri.parse(pendingCallback))
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                _error.value = error.message ?: "Could not resume the Trakt sign-in."
-            }
-        }
     }
 
     fun setEventSelected(eventId: String, selected: Boolean) {
