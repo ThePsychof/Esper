@@ -11,6 +11,7 @@ import com.thepsychof.esper.data.MetadataIdentificationProgress
 import com.thepsychof.esper.data.MetadataIdentificationResult
 import com.thepsychof.esper.data.MetadataRepository
 import com.thepsychof.esper.data.MetadataReviewItem
+import com.thepsychof.esper.data.NasStatus
 import com.thepsychof.esper.data.TmdbCandidate
 import com.thepsychof.esper.data.TmdbReachability
 import com.thepsychof.esper.data.NetworkWatchSelection
@@ -81,10 +82,11 @@ class AppRefreshViewModel(application: Application) : AndroidViewModel(applicati
             _state.update { it.copy(tmdbUnreachable = !ok) }
             ok
         }
+        launch { NasStatus.check(getApplication<Application>()) }
         try {
             val scanResults = libraryRepository.scanAll()
             val scanSummary = if (scanResults.isEmpty()) {
-                "No selected folders to scan."
+                "Library refreshed."
             } else {
                 "Scanned ${scanResults.size} folders; " +
                     "${scanResults.sumOf { it.changedCount }} added or changed; " +

@@ -397,7 +397,7 @@ h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards,shine 6s li
       <div class="ico">&#127902;</div>
       <h3>A library that feels like a streaming service</h3>
       <p>Pick your folders. Esper identifies your files, organizes shows by season and episode, and keeps track of what you've watched.</p>
-      <ul><li>Continue watching, exactly where you stopped</li><li>Watched status for movies, episodes, seasons and shows</li><li>Manually match anything it can't identify</li><li>Delete files without losing your watch history</li></ul>
+      <ul><li>Continue watching, exactly where you stopped</li><li>Watched status for movies, episodes, seasons and shows</li><li>Manually match anything it can't identify with TMDB search</li><li>Delete files without losing your watch history</li></ul>
     </div>
     <div class="card s2 reveal" style="--d:.1s">
       <div class="ico">&#9889;</div>
@@ -426,6 +426,11 @@ h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards,shine 6s li
       <h3>Network playback</h3>
       <p>Paste an HTTP or HTTPS media link from the player menu and stream it in Esper. Add it to your history afterwards.</p>
     </div>
+    <div class="card s3 reveal" style="--d:.08s">
+      <div class="ico">&#128190;</div>
+      <h3>NAS &amp; home server</h3>
+      <p>Add folders from a NAS or home server over SMB, NFS, SFTP, FTP, FTPS, or WebDAV. DLNA servers are supported too. Esper discovers servers on your Wi-Fi automatically, and credentials are stored encrypted on your device.</p>
+    </div>
     <div class="card s3 reveal" style="--d:.1s">
       <div class="ico">&#127916;</div>
       <h3>Pro-level playback tools</h3>
@@ -442,7 +447,7 @@ h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards,shine 6s li
     <div class="facts">
       <div class="fact reveal"><b>01</b><span>Original videos stay where they are. Esper scans only the folders you select.</span></div>
       <div class="fact reveal" style="--d:.08s"><b>02</b><span>Library data, positions and watch status live on your device.</span></div>
-      <div class="fact reveal" style="--d:.16s"><b>03</b><span>Trakt sync is manual and upload-only. Nothing happens in the background.</span></div>
+      <div class="fact reveal" style="--d:.16s"><b>03</b><span>Trakt, Simkl, and FlickList sync is manual and upload-only. Nothing happens in the background.</span></div>
       <div class="fact reveal" style="--d:.24s"><b>04</b><span>Watch parties run on your local Wi-Fi. No Esper-hosted server.</span></div>
     </div>
   </div>
@@ -454,8 +459,10 @@ h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards,shine 6s li
   <div class="logos">
     <div class="reveal">TMDB<small>Metadata &amp; artwork</small></div>
     <div class="reveal" style="--d:.07s">TRAKT<small>Manual upload sync</small></div>
-    <div class="reveal" style="--d:.14s">LETTERBOXD<small>CSV diary export</small></div>
-    <div class="reveal" style="--d:.21s">SUBDL<small>Online subtitles</small></div>
+    <div class="reveal" style="--d:.14s">SIMKL<small>Manual upload sync</small></div>
+    <div class="reveal" style="--d:.21s">FLICKLIST<small>Manual upload sync</small></div>
+    <div class="reveal" style="--d:.28s">LETTERBOXD<small>CSV diary export</small></div>
+    <div class="reveal" style="--d:.35s">SUBDL<small>Online subtitles</small></div>
   </div>
 </div></section>
 
@@ -509,7 +516,7 @@ h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards,shine 6s li
       <a href="https://github.com/ThePsychof/Esper/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0 License</a>
     </div>
   </div>
-  <p>Esper is independently developed. This product uses the TMDB API, Trakt, and SubDL services. It is not endorsed or certified by any of them. Built with Jetpack Compose, Android Media3, Room, NextLib, FFmpeg, dav1d and libass.</p>
+  <p>Esper is independently developed. This product uses the TMDB API, Trakt, Simkl, FlickList, and SubDL services. Esper uses Trakt but is not endorsed or certified by Trakt. Esper is not endorsed or certified by TMDB, Simkl, FlickList, or SubDL. Built with Jetpack Compose, Android Media3, Room, NextLib, FFmpeg, dav1d and libass.</p>
 </div></footer>
 
 <script>
@@ -519,7 +526,7 @@ h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards,shine 6s li
   const $ = (s) => document.querySelector(s);
 
   /* ticker */
-  const tags = ["Media3","FFmpeg","MKV","MP4","AV1","HEVC","H.264","VP9","TrueHD","DTS","AC-3","FLAC","ASS / SSA","SRT","WebVTT","PGS","Picture-in-Picture","Watch Party","Trakt","Letterboxd"];
+  const tags = ["Media3","FFmpeg","MKV","MP4","AV1","HEVC","H.264","VP9","TrueHD","DTS","AC-3","FLAC","ASS / SSA","SRT","WebVTT","PGS","Picture-in-Picture","Watch Party","SMB","NFS","SFTP","WebDAV","DLNA","Trakt","Simkl","FlickList","Letterboxd","SubDL"];
   $("#track").innerHTML = [...tags, ...tags].map((t) => `<span>${t}</span>`).join("");
 
   /* scroll reveal */

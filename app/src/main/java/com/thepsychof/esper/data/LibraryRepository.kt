@@ -54,7 +54,7 @@ class LibraryRepository(
     private val database: EsperDatabase,
 ) {
     val folders: Flow<List<SelectedFolder>> = database.selectedFolderDao().observeAll()
-        .map { list -> list.filterNot { it.treeUri == NETWORK_STREAM_FOLDER_URI } }
+        .map { list -> list.filterNot { it.treeUri == NETWORK_STREAM_FOLDER_URI || isNasUri(it.treeUri) } }
     val mediaFiles: Flow<List<MediaFile>> = database.mediaFileDao().observeAvailable()
     private val scanner = SafFolderScanner(context.applicationContext, database)
     private val browser = BrowseRepository(database)
@@ -74,11 +74,31 @@ class LibraryRepository(
         scanMutex.withLock {
             val results = database.selectedFolderDao().getAll()
                 .filterNot { it.treeUri == NETWORK_STREAM_FOLDER_URI }
-                .map { folder ->
-                scanner.scan(folder.id)
-            }
+                .mapNotNull { folder ->
+                    if (isNasUri(folder.treeUri)) {
+                        // An offline NAS keeps its index and must not fail the whole refresh.
+                        try {
+                            NasLibrary.index(context.applicationContext, database, folder)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            android.util.Log.w("EsperNas", "NAS scan failed", e)
+                        }
+                        null
+                    } else {
+                        scanner.scan(folder.id)
+                    }
+                }
             browser.identifyFromFilename()
             results
+        }
+    }
+
+    suspend fun scanNas(folderId: Long) = withContext(Dispatchers.IO) {
+        scanMutex.withLock {
+            val folder = database.selectedFolderDao().findById(folderId) ?: return@withLock
+            NasLibrary.index(context.applicationContext, database, folder)
+            browser.identifyFromFilename()
         }
     }
 
@@ -119,6 +139,16 @@ class LibraryRepository(
         scanMutex.withLock {
             val file = database.mediaFileDao().findById(mediaFileId)
                 ?: return@withLock MediaDeletionResult.NOT_FOUND
+            if (isNasUri(file.contentUri)) {
+                // Only the phone forgets it. The file on the NAS is never touched.
+                database.withTransaction {
+                    database.mediaFileDao().hide(mediaFileId)
+                    database.playbackStatusDao().deleteForMedia(mediaFileId)
+                }
+                TmdbArtworkCache.get(context).removeForMediaFiles(setOf(mediaFileId))
+                removeDownloadedSubtitles(listOf(file))
+                return@withLock MediaDeletionResult.DELETED
+            }
             val document = DocumentFile.fromSingleUri(context, Uri.parse(file.contentUri))
             val exists = try {
                 document?.exists() ?: false

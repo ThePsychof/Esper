@@ -32,11 +32,21 @@ Esper turns selected folders on your Android device into a personal movie and TV
 
 - Browse movies and TV shows in a dedicated library.
 - Organize shows by season and episode.
-- Manually match files that Esper can't confidently identify.
+- Manually match files that Esper can't confidently identify, with TMDB search to pick the right title.
 - Continue watching from where you left off.
 - Track watched status for movies, episodes, seasons, and shows.
 - Delete video files from your device without losing their watch history.
 - Scan and refresh only the folders you choose.
+- Add network folders from a NAS or home server alongside local ones (see Network library below).
+
+### Network library
+
+Add folders from a NAS or home server alongside your local folders. Esper scans them the same way it scans local storage and keeps the files in your library.
+
+- Supported protocols: SMB, NFS, SFTP, FTP, FTPS, WebDAV (HTTP and HTTPS), and DLNA.
+- Discover servers automatically — Esper listens for mDNS announcements and DLNA/SSDP on your local network.
+- Credentials are stored encrypted on your device and are never sent beyond the server you configure.
+- NAS subtitles load inline; the player streams files the same way it handles local ones.
 
 ### Player
 
@@ -73,6 +83,7 @@ Check for new Esper releases and download and install updates from inside the ap
 - For metadata matching, Esper can send a title and year to TMDB and retrieve metadata and artwork. It does not send your video files or folder paths.
 - Trakt, Simkl, and FlickList synchronization is manual and upload-only. Your viewing history is sent when you choose to sync; Esper does not sync it in the background.
 - Watch parties operate on your local Wi-Fi network and do not use an Esper-hosted server.
+- NAS credentials (username and password) are stored encrypted on your device and are never included in playback links or sent to any server.
 
 ## Integrations
 

@@ -70,7 +70,43 @@ internal fun localEpisodesByShow(entries: List<BrowseEntry>): Map<Long, List<Bro
         else entry.show?.id?.let { it to entry }
     }.groupBy({ it.first }, { it.second })
 
+/** NAS files whose title is already covered by a phone file or an older NAS file. */
+internal fun redundantNasIds(
+    files: List<MediaFile>,
+    movies: List<Movie>,
+    episodes: List<Episode>,
+): Set<Long> {
+    val keys = HashMap<Long, String>()
+    movies.forEach { keys[it.mediaFileId] = "m:" + (it.tmdbId ?: "${it.title.lowercase()}|${it.year}") }
+    episodes.forEach { keys[it.mediaFileId] = "e:${it.tvShowId}|${it.seasonId}|${it.episodeNumber}" }
+    return files.filter { it.id in keys }
+        .groupBy { keys.getValue(it.id) }
+        .values
+        .flatMapTo(hashSetOf()) { copies ->
+            val keep = copies.minWith(
+                compareBy<MediaFile>({ isNasUri(it.contentUri) }, { it.addedAt }, { it.id }),
+            )
+            copies.filter { it.id != keep.id && isNasUri(it.contentUri) }.map { it.id }
+        }
+}
+
+internal fun List<BrowseEntry>.preferPhoneCopies(): List<BrowseEntry> {
+    val hidden = redundantNasIds(map { it.file }, mapNotNull { it.movie }, mapNotNull { it.episode })
+    return if (hidden.isEmpty()) this else filterNot { it.file.id in hidden }
+}
+
 class BrowseRepository(private val database: EsperDatabase) {
+    /** Marking watched uses one copy per title; clearing reaches every copy. */
+    private suspend fun primaryAvailableIds(state: WatchState): Set<Long> {
+        val files = database.mediaFileDao().getAvailable()
+        val ids = files.mapTo(hashSetOf()) { it.id }
+        if (state != WatchState.NONE) {
+            ids.removeAll(
+                redundantNasIds(files, database.movieDao().getAll(), database.episodeDao().getAll()),
+            )
+        }
+        return ids
+    }
     private data class Snapshot(
         val files: List<MediaFile>,
         val movies: List<Movie>,
@@ -388,17 +424,17 @@ class BrowseRepository(private val database: EsperDatabase) {
     }
 
     suspend fun setAllMovies(state: WatchState) {
-        val availableIds = database.mediaFileDao().getAvailable().mapTo(hashSetOf()) { it.id }
+        val availableIds = primaryAvailableIds(state)
         setFileStates(database.movieDao().getAll().map { it.mediaFileId }.filter(availableIds::contains), state)
     }
 
     suspend fun setAllEpisodes(state: WatchState) {
-        val availableIds = database.mediaFileDao().getAvailable().mapTo(hashSetOf()) { it.id }
+        val availableIds = primaryAvailableIds(state)
         setFileStates(database.episodeDao().getAll().map { it.mediaFileId }.filter(availableIds::contains), state)
     }
 
     suspend fun setShowState(showId: Long, state: WatchState) {
-        val availableIds = database.mediaFileDao().getAvailable().mapTo(hashSetOf()) { it.id }
+        val availableIds = primaryAvailableIds(state)
         setFileStates(
             database.episodeDao().getForShow(showId).map { it.mediaFileId }.filter(availableIds::contains),
             state,
@@ -406,7 +442,7 @@ class BrowseRepository(private val database: EsperDatabase) {
     }
 
     suspend fun setSeasonState(seasonId: Long, state: WatchState) {
-        val availableIds = database.mediaFileDao().getAvailable().mapTo(hashSetOf()) { it.id }
+        val availableIds = primaryAvailableIds(state)
         setFileStates(
             database.episodeDao().getForSeason(seasonId).map { it.mediaFileId }.filter(availableIds::contains),
             state,

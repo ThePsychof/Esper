@@ -1282,7 +1282,7 @@ fun PlayerScreen(
                                 viewModel.setPlaybackSpeed(2f)
                                 controlsVisible = false
                                 gestureInProgress = true
-                                gestureFeedback = GestureFeedback("2× speed")
+                                gestureFeedback = GestureFeedback("2x")
                             }
                         },
                         onPress = {

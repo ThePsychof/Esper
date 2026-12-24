@@ -95,6 +95,13 @@ android {
         buildConfig = true
     }
 
+    packaging {
+        resources {
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            excludes += "META-INF/{LICENSE,NOTICE}*"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -169,6 +176,11 @@ dependencies {
     implementation("io.github.anilbeesetti:nextlib-media3ext:${libs.versions.media3.get()}-0.19.0")
     implementation("androidx.media3:media3-exoplayer-hls:${libs.versions.media3.get()}")
     implementation("androidx.media3:media3-exoplayer-dash:${libs.versions.media3.get()}")
+    implementation("com.hierynomus:smbj:0.14.0")
+    implementation("com.emc.ecs:nfs-client:1.1.0")
+    implementation("com.github.mwiede:jsch:2.28.2")
+    implementation("commons-net:commons-net:3.13.0")
+    implementation("com.squareup.okhttp3:okhttp:5.3.2")
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.core)

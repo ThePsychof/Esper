@@ -15,7 +15,9 @@ import androidx.media3.common.TrackGroup
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
-import androidx.media3.datasource.DefaultDataSource
+import com.thepsychof.esper.data.EsperDataSourceFactory
+import com.thepsychof.esper.data.isNasUri
+import com.thepsychof.esper.data.fetchNasSubtitles
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlaybackException
@@ -117,7 +119,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var voiceEqualizer: android.media.audiofx.Equalizer? = null
     private val playerSettingsRepository = PlayerSettingsRepository(application)
     private val _playerSettings = MutableStateFlow(playerSettingsRepository.read())
-    private val dataSourceFactory = DefaultDataSource.Factory(application.applicationContext)
+    private val dataSourceFactory = EsperDataSourceFactory(application.applicationContext)
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private val mediaSourceFactory = FfmpegMediaSourceFactory(dataSourceFactory)
     val playerSettings: StateFlow<PlayerSettings> = _playerSettings.asStateFlow()
@@ -244,6 +246,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     init {
         player.setAudioAttributes(AudioAttributes.DEFAULT, true)
         player.setHandleAudioBecomingNoisy(true)
+        player.setWakeMode(C.WAKE_MODE_NETWORK)
         player.setPlaybackSpeed(_playerSettings.value.defaultSpeed)
         player.addListener(listener)
         applyVoiceBoost()
@@ -327,6 +330,44 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             player.playWhenReady = true
             refresh()
             restoreSubtitle(uri)
+            loadNasSubtitles(uri)
+        }
+    }
+
+    /** Adds all NAS sidecar subtitles at once, so playback reloads only one time. */
+    private suspend fun loadNasSubtitles(uri: String) {
+        val fetched = fetchNasSubtitles(getApplication<Application>(), uri)
+        if (fetched.isEmpty()) return
+        synchronized(subtitleCacheFiles) { subtitleCacheFiles += fetched.map { it.file } }
+        val added = withContext(Dispatchers.IO) {
+            fetched.mapNotNull { item ->
+                runCatching {
+                    if (item.mimeType != MimeTypes.APPLICATION_TTML) convertToUtf8(item.file)
+                    val shiftable = item.mimeType == MimeTypes.APPLICATION_SUBRIP ||
+                        item.mimeType == MimeTypes.TEXT_VTT
+                    val cues = if (shiftable) {
+                        SubtitleTiming.parse(item.file.readText(Charsets.UTF_8))
+                    } else {
+                        emptyList()
+                    }
+                    ExternalSubtitle(
+                        sourceUri = Uri.fromFile(item.file),
+                        mimeType = item.mimeType,
+                        label = item.label,
+                        sourceFile = item.file,
+                        cues = cues,
+                        supportsDelay = shiftable && cues.isNotEmpty(),
+                    )
+                }.getOrNull()
+            }
+        }
+        // Another video may have been opened while these were downloading.
+        if (currentUri != uri || added.isEmpty()) return
+        externalSubtitles += added
+        replaceCurrentMediaItem(uri)
+        val textEnabled = C.TRACK_TYPE_TEXT !in player.trackSelectionParameters.disabledTrackTypes
+        if (textEnabled && _state.value.subtitleDelayMs != 0) {
+            added.firstOrNull { it.supportsDelay }?.let(::activateExternalSubtitle)
         }
     }
 
@@ -335,7 +376,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun isNetworkStream(uri: String?): Boolean =
         uri != null && (uri.startsWith("http://", ignoreCase = true) ||
-            uri.startsWith("https://", ignoreCase = true))
+            uri.startsWith("https://", ignoreCase = true) ||
+            isNasUri(uri))
 
     private fun networkNameCandidates(uri: String): List<String> {
         val parsed = Uri.parse(uri)

@@ -48,7 +48,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.runtime.LaunchedEffect
+import com.thepsychof.esper.data.NasStatus
+import androidx.compose.ui.draw.alpha
 import com.thepsychof.esper.data.BrowseEntry
+import com.thepsychof.esper.data.EsperDatabase
+import com.thepsychof.esper.data.NasLibrary
+import com.thepsychof.esper.data.isNasUri
+import kotlinx.coroutines.flow.map
 import com.thepsychof.esper.data.FilenameParser
 import com.thepsychof.esper.data.ManualMediaIdentification
 import com.thepsychof.esper.data.MediaFile
@@ -95,6 +102,20 @@ fun LibraryScreen(
     val unknownCount = files.size - identifiedCount
     var editingFile by remember { mutableStateOf<MediaFile?>(null) }
     var pendingFolderRemoval by remember { mutableStateOf<SelectedFolder?>(null) }
+    val nasFolderFlow = remember {
+        EsperDatabase.getInstance(context).selectedFolderDao().observeAll()
+            .map { list -> list.filter { isNasUri(it.treeUri) } }
+    }
+    val nasFolders by nasFolderFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val offlineNas = rememberOfflineNas()
+    LaunchedEffect(nasFolders, refreshState.running) { NasStatus.check(context.applicationContext) }
+    val nasScans by NasLibrary.scans.collectAsStateWithLifecycle()
+    var renamingNas by remember { mutableStateOf<SelectedFolder?>(null) }
+    var openNasId by remember { mutableStateOf<Long?>(null) }
+    var addingNas by remember { mutableStateOf(false) }
+    val openNas = nasFolders.firstOrNull { it.id == openNasId }
+    val shownFiles = if (openNas != null) files.filter { it.folderId == openNas.id } else files
+    val nasNames = nasFolders.associate { it.id to it.displayName }
     val editingTarget = editingFile?.let { file ->
         file to entriesByFileId[file.id]
     }
@@ -194,9 +215,9 @@ fun LibraryScreen(
                 )
             }
             item {
-                ContentHeading("Selected locations", trailing = "${folders.size} folders")
+                ContentHeading("Phone folders", trailing = "${folders.size} folders")
             }
-            if (folders.isEmpty() && !loading) {
+            if (folders.isEmpty() && nasFolders.isEmpty() && !loading) {
                 item {
                     EmptyCinemaState(
                         title = "Start with a folder",
@@ -209,8 +230,38 @@ fun LibraryScreen(
                     pendingFolderRemoval = folder
                 }
             }
-            item { ContentHeading("Local files", trailing = "${files.size} available") }
-            if (files.isEmpty() && folders.isNotEmpty() && !loading) {
+            item {
+                ContentHeading("Network drives", trailing = "${nasFolders.size} NAS")
+            }
+            items(nasFolders, key = { "nas-${it.id}" }) { folder ->
+                NasCard(
+                    folder = folder,
+                    fileCount = files.count { it.folderId == folder.id },
+                    offline = folder.id in offlineNas,
+                    selected = openNasId == folder.id,
+                    scan = nasScans[folder.id],
+                    enabled = !loading && !refreshState.running,
+                    onOpen = { openNasId = if (openNasId == folder.id) null else folder.id },
+                    onRename = { renamingNas = folder },
+                    onRescan = { NasLibrary.rescan(context, folder.id, appRefreshViewModel::refresh) },
+                    onRemove = { pendingFolderRemoval = folder },
+                )
+            }
+            item {
+                TextButton(onClick = { addingNas = true }) { Text("+ Add NAS") }
+            }
+            item {
+                ContentHeading(
+                    openNas?.let { "Files on ${it.displayName}" } ?: "Files",
+                    trailing = "${shownFiles.size} available",
+                )
+            }
+            if (openNas != null) {
+                item {
+                    TextButton(onClick = { openNasId = null }) { Text("Show all files") }
+                }
+            }
+            if (files.isEmpty() && (folders.isNotEmpty() || nasFolders.isNotEmpty()) && !loading) {
                 item {
                     EmptyCinemaState(
                         title = "Nothing indexed yet",
@@ -218,15 +269,17 @@ fun LibraryScreen(
                     )
                 }
             }
-            items(files, key = { "media-${it.id}" }) { file ->
+            items(shownFiles, key = { "media-${it.id}" }) { file ->
                 val entry = entriesByFileId[file.id]
                 val busy = file.id in identificationOperations
                 val feedback = identificationFeedback[file.id]
                 Card(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable {
-                        viewModel.clearMessage()
-                        onPlay(file)
-                    },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                        .alpha(if (file.folderId in offlineNas) 0.45f else 1f)
+                        .clickable {
+                            viewModel.clearMessage()
+                            onPlay(file)
+                        },
                     colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
                     shape = MaterialTheme.shapes.medium,
                 ) {
@@ -245,7 +298,10 @@ fun LibraryScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    entry?.identificationLabel() ?: file.mimeType ?: "Local video",
+                                    listOfNotNull(
+                                        nasNames[file.folderId],
+                                        entry?.identificationLabel() ?: file.mimeType ?: "Local video",
+                                    ).joinToString(" · "),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (entry?.isUnknown == false) EsperColors.Cyan else EsperColors.Muted,
                                     maxLines = 1,
@@ -253,6 +309,7 @@ fun LibraryScreen(
                                 )
                             }
                             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                if (isNasUri(file.contentUri)) NasIcon(Modifier.padding(end = 4.dp))
                                 if (busy) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.padding(horizontal = 8.dp).size(18.dp),
@@ -324,6 +381,16 @@ fun LibraryScreen(
                 },
             )
         }
+        if (addingNas) {
+            AddNasDialog(
+                saved = nasFolders,
+                onDismiss = { addingNas = false },
+                onAdded = appRefreshViewModel::refresh,
+            )
+        }
+        renamingNas?.let { folder ->
+            RenameNasDialog(folder) { renamingNas = null }
+        }
         pendingFolderRemoval?.let { folder ->
             PlayerDialog(
                 onDismissRequest = { pendingFolderRemoval = null },
@@ -332,7 +399,11 @@ fun LibraryScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Remove ${folder.displayName} and its indexed media from this library?")
                         Text(
-                            "This will not delete the folder or any media files from your device.",
+                            if (isNasUri(folder.treeUri)) {
+                                "Nothing on the NAS is deleted."
+                            } else {
+                                "This will not delete the folder or any media files from your device."
+                            },
                             color = EsperColors.Muted,
                             style = MaterialTheme.typography.bodySmall,
                         )

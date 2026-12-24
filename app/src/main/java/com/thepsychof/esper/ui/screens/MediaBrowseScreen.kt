@@ -46,6 +46,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.thepsychof.esper.data.BrowseEntry
 import com.thepsychof.esper.data.ContinueWatchingItem
 import com.thepsychof.esper.data.localEpisodesByShow
+import com.thepsychof.esper.data.preferPhoneCopies
 import com.thepsychof.esper.data.MediaFile
 import com.thepsychof.esper.data.WatchState
 import com.thepsychof.esper.data.episodeIdentifier
@@ -91,7 +92,9 @@ fun MediaBrowseScreen(
     modifier: Modifier = Modifier,
     viewModel: BrowseViewModel = viewModel(),
 ) {
-    val entries by viewModel.entries.collectAsStateWithLifecycle()
+    val allEntries by viewModel.entries.collectAsStateWithLifecycle()
+    val entries = remember(allEntries) { allEntries.preferPhoneCopies() }
+    rememberOfflineNas()
     val candidates by viewModel.candidates.collectAsStateWithLifecycle()
     val loadingKey by viewModel.loadingKey.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
@@ -103,6 +106,7 @@ fun MediaBrowseScreen(
 
     when (section) {
         BrowseSection.HOME -> HomeCinemaScreen(
+            allEntries = allEntries,
             entries = entries,
             unknown = unknown,
             error = error ?: refreshState.error,
@@ -148,6 +152,7 @@ fun MediaBrowseScreen(
 
 @Composable
 private fun HomeCinemaScreen(
+    allEntries: List<BrowseEntry>,
     entries: List<BrowseEntry>,
     unknown: List<BrowseEntry>,
     error: String?,
@@ -257,7 +262,7 @@ private fun HomeCinemaScreen(
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(continueItems.take(12), key = { "continue-${it.mediaFile.id}" }) { item ->
-                        val entry = entries.firstOrNull { it.file.id == item.mediaFile.id }
+                        val entry = allEntries.firstOrNull { it.file.id == item.mediaFile.id }
                         val minutes = item.status.positionMs / 60_000
                         PosterCard(
                             menu = if (entry != null) {
@@ -270,6 +275,7 @@ private fun HomeCinemaScreen(
                             artwork = entry?.let(::homeEntryArtwork)
                                 ?: ArtworkRequests.local(item.mediaFile.displayName.substringBeforeLast('.')),
                             watched = false,
+                            modifier = Modifier.nasTagged(listOf(item.mediaFile)),
                             progress = if (item.status.durationMs > 0) {
                                 item.status.positionMs.toFloat() / item.status.durationMs
                             } else null,
@@ -326,6 +332,7 @@ private fun HomeShowRow(
                 menu = { dismiss -> EntryActionMenu(entry, onOpenDetails, dismiss, showLevel = true) },
                 title = show.title,
                 subtitle = homeShowEpisodeSubtitle(showEpisodes),
+                modifier = Modifier.nasTagged(showEpisodes.map { it.file }),
                 artwork = ArtworkRequests.showPoster(show, entry.file.id),
                 watched = showEpisodes.isNotEmpty() && watched == showEpisodes.size,
                 progress = if (showEpisodes.isEmpty()) null else watched.toFloat() / showEpisodes.size,
@@ -453,7 +460,7 @@ private fun MovieBrowseScreen(
                             if (it.durationMs > 0) it.positionMs.toFloat() / it.durationMs else 0.06f
                         },
                         onClick = { onOpenDetails(entry.file.id) },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().nasTagged(listOf(entry.file)),
                     )
                 }
             }
@@ -524,7 +531,7 @@ private fun ShowBrowseScreen(
                         watched = showEpisodes.isNotEmpty() && watched == showEpisodes.size,
                         progress = if (showEpisodes.isEmpty()) null else watched.toFloat() / showEpisodes.size,
                         onClick = { onOpenDetails(entry.file.id) },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().nasTagged(showEpisodes.map { it.file }),
                     )
                 }
             }
@@ -643,6 +650,7 @@ private fun MediaRow(
                 title = entry.movie?.title ?: entry.show?.title ?: entry.file.displayName.substringBeforeLast('.'),
                 subtitle = entry.movie?.year?.toString() ?: entry.statusLabel(),
                 artwork = entry.posterArtwork(),
+                modifier = Modifier.nasTagged(listOf(entry.file)),
                 watched = entry.status?.isWatched == true,
                 progress = entry.status?.takeIf { !it.isWatched && it.positionMs > 0 }?.let {
                     if (it.durationMs > 0) it.positionMs.toFloat() / it.durationMs else 0.06f
@@ -666,6 +674,7 @@ private fun HomeMediaRow(
                 title = homeEntryTitle(entry),
                 subtitle = homeEntrySubtitle(entry),
                 artwork = homeEntryArtwork(entry),
+                modifier = Modifier.nasTagged(listOf(entry.file)),
                 watched = entry.status?.isWatched == true,
                 progress = entry.status?.takeIf { !it.isWatched && it.positionMs > 0 }?.let {
                     if (it.durationMs > 0) it.positionMs.toFloat() / it.durationMs else 0.06f

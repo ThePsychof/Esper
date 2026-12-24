@@ -84,6 +84,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.text.font.FontWeight
 import com.thepsychof.esper.R
+import com.thepsychof.esper.data.NasLink
+import com.thepsychof.esper.data.isNasUri
 import com.thepsychof.esper.ui.theme.EsperColors
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
@@ -248,6 +250,9 @@ fun EsperApp(
         }
     }
     pendingDelete?.let { request ->
+        val onNas by androidx.compose.runtime.produceState(false, request) {
+            value = request.fileIds.all { com.thepsychof.esper.data.NasLibrary.isNasFile(appContext, it) }
+        }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { pendingDelete = null },
             containerColor = EsperColors.Surface,
@@ -255,7 +260,7 @@ fun EsperApp(
             textContentColor = EsperColors.Text,
             title = {
                 Text(
-                    "Delete forever?",
+                    if (onNas) "Remove from Esper?" else "Delete forever?",
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     fontWeight = FontWeight.Bold,
@@ -263,8 +268,10 @@ fun EsperApp(
             },
             text = {
                 Text(
-                    if (request.isShow) {
-                        "All ${request.fileIds.size} episodes of \"${request.name}\" will be erased from your phone."
+                    if (onNas) {
+                        "\"${request.name}\" will be removed from your phone. The files on the NAS stay."
+                    } else if (request.isShow) {
+                        "All ${request.fileIds.size} episode files of \"${request.name}\" will be erased from your phone."
                     } else {
                         "\"${request.name}\" will be erased from your phone."
                     },
@@ -366,13 +373,22 @@ fun EsperApp(
     var networkUrl by remember { mutableStateOf("") }
     if (showNetworkDialog) {
         val trimmedUrl = networkUrl.trim()
+        val scheme = trimmedUrl.substringBefore("://", "").lowercase()
         val streamUrl = when {
             trimmedUrl.isEmpty() -> null
-            trimmedUrl.startsWith("http://", ignoreCase = true) ||
-                trimmedUrl.startsWith("https://", ignoreCase = true) -> trimmedUrl
-            "://" in trimmedUrl -> null
-            else -> "https://$trimmedUrl"
-        }?.takeIf { !Uri.parse(it).host.isNullOrBlank() }
+            // DLNA has no links to type; its files play over http.
+            isNasUri(trimmedUrl) && scheme != "dlna" -> trimmedUrl.takeIf {
+                // SMB and NFS need host, share and file; the others need host and file.
+                val parts = it.substringAfter("://").replace('\\', '/').split('/')
+                    .count(String::isNotEmpty)
+                parts >= if (scheme == "smb" || scheme == "nfs") 3 else 2
+            }
+            else -> when {
+                scheme == "http" || scheme == "https" -> trimmedUrl
+                "://" in trimmedUrl -> null
+                else -> "https://$trimmedUrl"
+            }?.takeIf { !Uri.parse(it).host.isNullOrBlank() }
+        }
         PlayerDialog(
             onDismissRequest = { showNetworkDialog = false },
             title = { Text("Network stream") },
@@ -382,7 +398,7 @@ fun EsperApp(
                     onValueChange = { networkUrl = it },
                     singleLine = true,
                     label = { Text("Media link") },
-                    placeholder = { Text("https://example.com/video.mp4") },
+                    placeholder = { Text("https://, smb://, sftp://…") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 )
             },
@@ -393,9 +409,14 @@ fun EsperApp(
                         streamUrl?.let { url ->
                             showNetworkDialog = false
                             networkUrl = ""
-                            val parsed = Uri.parse(url)
+                            val playUrl = if (isNasUri(url)) {
+                                NasLink.prepare(appContext, url)
+                            } else {
+                                url
+                            }
+                            val parsed = Uri.parse(playUrl)
                             openPlayer(
-                                url,
+                                playUrl,
                                 parsed.lastPathSegment?.takeIf(String::isNotBlank)
                                     ?: parsed.host
                                     ?: "Network stream",

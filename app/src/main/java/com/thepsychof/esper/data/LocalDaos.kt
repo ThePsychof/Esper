@@ -68,6 +68,9 @@ interface MediaFileDao {
     @Query("UPDATE MediaFile SET isAvailable = 0 WHERE id = :id")
     suspend fun markUnavailable(id: Long)
 
+    @Query("UPDATE MediaFile SET isAvailable = 0, lastSeenScanId = 'hidden' WHERE id = :id")
+    suspend fun hide(id: Long)
+
     @Query("SELECT * FROM MediaFile WHERE isAvailable = 1 ORDER BY displayName COLLATE NOCASE")
     fun observeAvailable(): Flow<List<MediaFile>>
 

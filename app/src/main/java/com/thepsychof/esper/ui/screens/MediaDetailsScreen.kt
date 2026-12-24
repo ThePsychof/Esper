@@ -37,7 +37,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
 import com.thepsychof.esper.data.BrowseRepository
 import com.thepsychof.esper.data.DatabaseProvider
@@ -60,6 +59,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.thepsychof.esper.data.BrowseEntry
 import com.thepsychof.esper.data.episodeIdentifier
 import com.thepsychof.esper.data.episodeNumbers
+import com.thepsychof.esper.data.isNasUri
+import com.thepsychof.esper.data.preferPhoneCopies
 import com.thepsychof.esper.data.MediaFile
 import com.thepsychof.esper.data.WatchState
 import com.thepsychof.esper.ui.BrowseViewModel
@@ -85,13 +86,16 @@ fun MediaDetailsScreen(
     modifier: Modifier = Modifier,
     viewModel: BrowseViewModel = viewModel(),
 ) {
-    val entries by viewModel.entries.collectAsStateWithLifecycle()
+    val allEntries by viewModel.entries.collectAsStateWithLifecycle()
+    val entries = remember(allEntries) { allEntries.preferPhoneCopies() }
+    val offlineNas = rememberOfflineNas()
     val candidates by viewModel.candidates.collectAsStateWithLifecycle()
     val loadingKey by viewModel.loadingKey.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     var siblingIds by rememberSaveable(mediaFileId) { mutableStateOf(ArrayList<Long>()) }
     var lastEntry by remember(mediaFileId) { mutableStateOf<BrowseEntry?>(null) }
     val currentEntry = entries.firstOrNull { it.file.id == mediaFileId }
+        ?: allEntries.firstOrNull { it.file.id == mediaFileId }
         ?: entries.firstOrNull { it.file.id in siblingIds }
     SideEffect {
         if (currentEntry != null) {
@@ -277,19 +281,38 @@ fun MediaDetailsScreen(
                             onClick = {
                                 menuOpen = false
                                 if (show != null) {
-                                    quickSync.syncFiles(showEntries.map { it.file.id }.toSet(), includeShows = true)
+                                    quickSync.syncFiles(
+                                        allEntries.filter { it.show?.id == show.id }.map { it.file.id }.toSet(),
+                                        includeShows = true,
+                                    )
                                 } else {
                                     quickSync.syncFiles(setOf(entry.file.id), includeShows = false)
                                 }
                             },
                         )
+                        if (entry.movie?.tmdbId != null || show?.tmdbId != null) {
+                            DropdownMenuItem(
+                                text = { Text("Wrong match?") },
+                                leadingIcon = { EsperIcon(EsperGlyph.REFRESH, null, Modifier.size(20.dp), EsperColors.Muted) },
+                                onClick = {
+                                    menuOpen = false
+                                    rematching = true
+                                    scope.launch {
+                                        BrowseRepository(DatabaseProvider.get(context)).clearMatch(entry)
+                                    }
+                                },
+                            )
+                        }
                         if (show != null) {
                             DropdownMenuItem(
                                 text = { Text("Delete show", color = EsperColors.Error) },
                                 leadingIcon = { EsperIcon(EsperGlyph.TRASH, null, Modifier.size(20.dp), EsperColors.Error) },
                                 onClick = {
                                     menuOpen = false
-                                    MediaDeleteRequests.showHandler(showEntries.map { it.file.id }, title)
+                                    MediaDeleteRequests.showHandler(
+                                        allEntries.filter { it.show?.id == show.id }.map { it.file.id },
+                                        title,
+                                    )
                                 },
                             )
                         }
@@ -336,7 +359,7 @@ fun MediaDetailsScreen(
                     ArtworkImage(
                         poster,
                         "$title poster",
-                        Modifier.size(width = 92.dp, height = 136.dp),
+                        Modifier.size(width = 92.dp, height = 136.dp).nasTagged(listOf(playTarget.file)),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(title, style = MaterialTheme.typography.titleLarge)
@@ -363,16 +386,6 @@ fun MediaDetailsScreen(
                         else -> null
                     }
                     if (ratingKey != null) RatingButton(ratingKey, title)
-                    if (!deleted && (entry.movie?.tmdbId != null || show?.tmdbId != null)) {
-                        TextButton(
-                            onClick = {
-                                rematching = true
-                                scope.launch {
-                                    BrowseRepository(DatabaseProvider.get(context)).clearMatch(entry)
-                                }
-                            },
-                        ) { Text("Wrong match?") }
-                    }
                 }
                 if (canManuallyMatch) {
                     OutlinedTextField(
@@ -427,6 +440,8 @@ fun MediaDetailsScreen(
                 Text(
                     when {
                         deleted -> "Deleted from your phone"
+                        isNasUri(playTarget.file.contentUri) && playTarget.file.folderId in offlineNas ->
+                            "NAS offline"
                         entry.status?.isWatched == true -> "Finished"
                         entry.status != null -> "Continue watching · ${entry.status.positionMs / 60_000} min"
                         else -> "Not started"
@@ -517,6 +532,7 @@ private fun EpisodeDetailRow(
     val watched = entry.status?.isWatched == true
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp)
+            .nasTagged(listOf(entry.file))
             .combinedClickable(
                 onClick = { onPlay(entry.file) },
                 onLongClick = { menuOpen = true },
