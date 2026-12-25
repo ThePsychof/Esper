@@ -783,16 +783,6 @@ private fun MainTopBar(
                                 onOpenParty()
                             },
                         )
-                        DropdownMenuItem(
-                            text = { Text("Mirror") },
-                            leadingIcon = {
-                                EsperIcon(EsperGlyph.TV, null, Modifier.size(20.dp), EsperColors.Violet)
-                            },
-                            onClick = {
-                                expanded = false
-                                ScreenMirror.open(mirrorContext)
-                            },
-                        )
                     }
                 }
             }

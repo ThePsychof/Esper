@@ -12,6 +12,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -1102,6 +1106,85 @@ private fun SwatchRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ShadeSwatchRow(
+    label: String,
+    colors: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    var openColor by remember { mutableStateOf<String?>(null) }
+    val lift = with(LocalDensity.current) { 44.dp.roundToPx() }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = EsperColors.Muted)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            colors.forEach { base ->
+                val isSelected = selected.substringBefore('_') == base
+                val shown = if (isSelected) selected else base
+                Box {
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(subtitleColor(shown))
+                            .border(
+                                if (isSelected) 3.dp else 1.dp,
+                                if (isSelected) EsperColors.Cyan else EsperColors.Text.copy(alpha = 0.25f),
+                                CircleShape,
+                            )
+                            .combinedClickable(
+                                onClick = { onSelect(shown) },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    openColor = base
+                                },
+                            )
+                            .semantics { contentDescription = shown },
+                    )
+                    if (openColor == base) {
+                        Popup(
+                            alignment = Alignment.BottomCenter,
+                            offset = IntOffset(0, -lift),
+                            onDismissRequest = { openColor = null },
+                        ) {
+                            Column(
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(EsperColors.SurfaceHigh)
+                                    .padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf("", "_soft", "_dim").forEach { shade ->
+                                    val key = base + shade
+                                    Box(
+                                        Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(subtitleColor(key))
+                                            .border(
+                                                if (key == selected) 3.dp else 1.dp,
+                                                if (key == selected) EsperColors.Cyan
+                                                else EsperColors.Text.copy(alpha = 0.25f),
+                                                CircleShape,
+                                            )
+                                            .clickable {
+                                                onSelect(key)
+                                                openColor = null
+                                            }
+                                            .semantics { contentDescription = key },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun SubtitleStyleContent(
     settings: PlayerSettings,
@@ -1121,9 +1204,9 @@ internal fun SubtitleStyleContent(
             listOf("default" to "Default", "sans_serif" to "Sans", "serif" to "Serif", "monospace" to "Mono"),
             settings.subtitleFontFamily,
         ) { family -> onUpdate { it.copy(subtitleFontFamily = family) } }
-        SwatchRow(
-            "Color",
-            listOf("white", "yellow", "cyan", "red", "green").map { it to subtitleColor(it) },
+        ShadeSwatchRow(
+            "Color (hold for shades)",
+            listOf("white", "yellow", "cyan", "red", "green"),
             settings.subtitleTextColor,
         ) { color -> onUpdate { it.copy(subtitleTextColor = color) } }
     }

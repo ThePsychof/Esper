@@ -327,15 +327,119 @@ h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards,shine 6s li
 .dx-pc p{color:var(--mute);margin:4px 0 12px}
 @media(max-width:900px){.dx{grid-template-columns:1fr}}
 
-/* ---------- responsive ---------- */
-@media(max-width:900px){
-  nav ul{display:none}
-  .hero{grid-template-columns:1fr;padding-top:110px;text-align:left}
-  .stage{margin-top:30px}
-  .bento .s2,.bento .s3,.bento .s4{grid-column:span 6}
-  .priv{grid-template-columns:1fr;gap:40px}
-  section{padding:84px 0}
-  .chip.a{left:0}.chip.b{right:0}
+/* ---------- phone (default) ---------- */
+.aurora{background:radial-gradient(circle at 0 0,rgb(0 229 255 / 14%),transparent 45%),radial-gradient(circle at 100% 30%,rgb(139 92 246 / 16%),transparent 45%),radial-gradient(circle at 30% 100%,rgb(10 77 255 / 10%),transparent 45%)}
+.aurora i,.grain,.grid,.spot{display:none}
+nav{backdrop-filter:none;background:rgb(12 14 22 / 94%)}
+nav ul{display:none}
+.hero{min-height:auto;grid-template-columns:1fr;gap:24px;padding:100px 0 56px}
+.lead{margin:20px 0 24px}
+.cta{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cta .btn{justify-content:center;padding:13px 12px}
+.cta .primary{grid-column:span 2;padding:17px 22px;font-size:1.05rem}
+.stage{margin-top:16px}
+.pill b,.grad,.phone,.ring{animation:none}
+h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards;animation-delay:calc(var(--i)*.09s + .15s)}
+.phone{box-shadow:0 0 0 1px rgb(255 255 255 / 12%),0 20px 40px -20px rgb(0 229 255 / 35%);transition:none}
+.ticker{overflow-x:auto;mask-image:none;scrollbar-width:none}
+.track{animation:none}
+.bento .s2,.bento .s3,.bento .s4{grid-column:span 6}
+.priv{grid-template-columns:1fr;gap:40px}
+section{padding:72px 0}
+@media(hover:none){
+  .card:hover,.btn:hover,.abi:hover,.dx-o:hover{transform:none}
+}
+
+/* ---------- phone layout ---------- */
+main{display:flex;flex-direction:column}
+#download{order:1}
+#features,#privacy,#integrations{order:2}
+.ticker{display:none}
+section{padding:56px 0;scroll-margin-top:12px}
+nav{position:absolute;top:0;width:100%;padding:14px 20px;border:0;border-radius:0;background:none}
+nav .btn{display:none}
+.hero{text-align:center;gap:8px;padding:76px 0 32px}
+.pill{margin-bottom:16px}
+h1{font-size:clamp(2.4rem,11.5vw,3.4rem)}
+.lead{margin:14px auto 20px;font-size:1rem}
+.meta{justify-content:center;margin-top:16px}
+.phone{width:min(230px,62vw)}
+.stage>div{min-height:min(490px,132vw)}
+h2{font-size:1.9rem}
+.sub-h{margin-top:12px;font-size:.98rem}
+.bento{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding-inline:20px;scrollbar-width:none;margin:28px -20px 0;padding:0 20px 12px}
+.bento .card{flex:0 0 82%;scroll-snap-align:start;padding:22px}
+.vault{display:none}
+.facts{margin-top:24px}
+.logos{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:28px}
+.logos div{padding:14px}
+.dl{padding:22px 16px;border-radius:26px}
+.dx{margin-top:24px;gap:14px}
+.dx-pick,.dx-side{padding:0;border:0;background:none}
+.dx-pick{display:flex;flex-direction:column}
+.dx-top{order:-2}
+.dx-btn{order:-1;margin-top:14px}
+.dx-opts{grid-template-columns:1fr}
+.dx-side{margin-top:10px}
+footer{padding:48px 0 110px;text-align:center}
+footer .cols,footer .links{justify-content:center}
+.mbar{position:fixed;left:16px;right:16px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:60;justify-content:center;padding:16px;translate:0 200%;visibility:hidden;transition:translate .25s,visibility .25s}
+.mbar.show{translate:0 0;visibility:visible}
+
+/* ---------- wide screens ---------- */
+@media(min-width:901px){
+  main{display:block}
+  .ticker{display:block}
+  section{scroll-margin-top:84px}
+  nav{position:fixed;top:14px;width:min(920px,100% - 24px);padding:10px 12px 10px 18px;border:1px solid var(--line);border-radius:999px}
+  nav .btn{display:inline-flex}
+  .hero{text-align:left}
+  .pill{margin-bottom:26px}
+  h1{font-size:clamp(2.8rem,7.4vw,6rem)}
+  .lead{font-size:clamp(1.05rem,1.6vw,1.25rem)}
+  .meta{justify-content:flex-start;margin-top:26px}
+  .phone{width:min(300px,78vw)}
+  .stage>div{min-height:min(640px,170vw)}
+  h2{font-size:clamp(2rem,4.6vw,3.6rem)}
+  .sub-h{margin-top:18px;font-size:1.05rem}
+  .bento{display:grid;gap:16px;overflow:visible;margin:56px 0 0;padding:0}
+  .bento .card{padding:30px}
+  .vault{display:grid}
+  .facts{margin-top:34px}
+  .logos{display:flex;gap:14px;margin-top:44px}
+  .logos div{padding:16px 26px}
+  .dl{padding:clamp(28px,5vw,64px);border-radius:36px}
+  .dx{margin-top:40px;gap:20px}
+  .dx-pick,.dx-side{padding:clamp(20px,3vw,32px);border:1px solid var(--line);background:rgb(255 255 255 / 3%)}
+  .dx-pick{display:block}
+  .dx-btn{margin-top:0}
+  .dx-opts{grid-template-columns:repeat(auto-fit,minmax(148px,1fr))}
+  .dx-side{margin-top:0}
+  footer{padding:60px 0 80px;text-align:left}
+  footer .cols{justify-content:space-between}
+  footer .links{justify-content:flex-start}
+  .mbar{display:none}
+  .aurora{background:none}
+  .aurora i,.grain,.grid,.spot{display:block}
+  nav{backdrop-filter:blur(18px) saturate(1.4);background:rgb(12 14 22 / 60%)}
+  nav ul{display:flex}
+  .hero{min-height:100svh;grid-template-columns:1.1fr .9fr;gap:40px;padding:130px 0 80px}
+  .lead{margin:28px 0 36px}
+  .cta{display:flex;gap:14px}
+  .cta .btn,.cta .primary{padding:12px 22px;font-size:.95rem}
+  .stage{margin-top:0}
+  .pill b{animation:pulse 2s infinite}
+  .grad{animation:shine 6s linear infinite}
+  h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards,shine 6s linear infinite;animation-delay:calc(var(--i)*.09s + .15s),0s}
+  .phone{animation:float 7s ease-in-out infinite;box-shadow:0 0 0 1px rgb(255 255 255 / 12%),0 60px 120px -20px rgb(0 229 255 / 30%),0 30px 60px -10px #000;transition:width .7s cubic-bezier(.2,.8,.2,1),aspect-ratio .7s cubic-bezier(.2,.8,.2,1),border-radius .7s,transform .25s ease-out}
+  .ring{animation:spin 40s linear infinite}
+  .ticker{overflow:hidden;mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
+  .track{animation:scroll 38s linear infinite}
+  .bento .s2{grid-column:span 2}
+  .bento .s3{grid-column:span 3}
+  .bento .s4{grid-column:span 4}
+  .priv{grid-template-columns:1fr 1fr;gap:60px}
+  section{padding:120px 0}
 }
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important}
@@ -519,6 +623,12 @@ h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards,shine 6s li
   <p>Esper is independently developed. This product uses the TMDB API, Trakt, Simkl, FlickList, and SubDL services. Esper uses Trakt but is not endorsed or certified by Trakt. Esper is not endorsed or certified by TMDB, Simkl, FlickList, or SubDL. Built with Jetpack Compose, Android Media3, Room, NextLib, FFmpeg, dav1d and libass.</p>
 </div></footer>
 
+<a class="btn primary mbar" id="mbar" href="https://github.com/ThePsychof/Esper/releases/latest">Download Esper</a>
+<script>
+  new IntersectionObserver(([e]) => document.getElementById("mbar").classList.toggle("show", !e.isIntersecting && e.boundingClientRect.top < 0))
+    .observe(document.getElementById("heroDl"));
+</script>
+
 <script>
 (() => {
   const REPO = "ThePsychof/Esper";
@@ -659,8 +769,12 @@ h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards,shine 6s li
     });
     ph.addEventListener("pointerenter", () => { hover = true; });
     ph.addEventListener("pointerleave", () => { hover = false; });
+    const small = !matchMedia("(min-width:901px)").matches;
+    const loop = small ? order.filter((n) => n !== "player") : order;
+    let seen = true;
+    new IntersectionObserver(([e]) => { seen = e.isIntersecting; }).observe(ph);
     const step = () => {
-      if (auto && !hover) go(order[(idx + 1) % order.length]);
+      if (auto && !hover && seen && !document.hidden) go(loop[(loop.indexOf(order[idx]) + 1) % loop.length]);
       setTimeout(step, order[idx] === "player" ? 6000 : 4200);
     };
     setTimeout(step, 4200);
@@ -727,6 +841,7 @@ h1 .w span.grad{animation:rise .9s cubic-bezier(.2,.8,.2,1) forwards,shine 6s li
     /* hero button follows the suggested build */
     const h = files[start];
     $("#heroDl").href = h.browser_download_url;
+    $("#mbar").href = h.browser_download_url;
     $("#heroDlText").textContent = `Download for Android \u00b7 ${fmt(h.size)}`;
     const sm = $("#sizeMeta");
     if (sm && files["arm64-v8a"]) { sm.hidden = false; sm.textContent = `${fmt(files["arm64-v8a"].size)} on most phones`; }

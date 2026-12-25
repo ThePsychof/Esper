@@ -49,10 +49,12 @@ class FlickListProvider(
         if (userCode.isBlank() || deviceCode.isBlank()) {
             throw FlickListAuthException("FlickList returned an incomplete sign-in response.")
         }
+        val linkPage = json.optString("verification_uri").ifBlank { "https://flicklist.tv/link" }
+        val separator = if ('?' in linkPage) "&" else "?"
         return FlickListDeviceCode(
             userCode = userCode,
             deviceCode = deviceCode,
-            verificationUri = json.optString("verification_uri").ifBlank { "https://flicklist.tv/link" },
+            verificationUri = "$linkPage${separator}code=${java.net.URLEncoder.encode(userCode, "UTF-8")}",
             expiresInSeconds = json.optInt("expires_in", 900),
             intervalSeconds = json.optInt("interval", 5),
         )

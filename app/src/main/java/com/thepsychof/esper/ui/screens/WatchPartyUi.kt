@@ -58,6 +58,27 @@ import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import android.view.ViewGroup
+import android.view.WindowManager
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 
 @Composable
 fun WatchPartyScreen(
@@ -362,105 +383,133 @@ internal fun PartyToastOverlay() {
     }
     current?.let { notice ->
         Box(
-            Modifier.fillMaxSize().padding(top = 72.dp, start = 16.dp, end = 16.dp),
-            contentAlignment = Alignment.TopCenter,
+            Modifier.fillMaxSize().padding(top = 112.dp, start = 20.dp, end = 20.dp),
+            contentAlignment = Alignment.TopStart,
         ) {
-            Surface(
-                color = Color.Black.copy(alpha = 0.78f),
-                shape = RoundedCornerShape(50),
-                border = androidx.compose.foundation.BorderStroke(1.dp, EsperColors.Cyan.copy(alpha = 0.35f)),
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(notice.name, color = EsperColors.Cyan, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text(
-                        notice.text,
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-            }
+            PartyLine(notice.name, notice.text, Modifier.widthIn(max = 360.dp))
         }
     }
 }
 
+private val partyShadow = Shadow(color = Color.Black, offset = Offset(0f, 1f), blurRadius = 8f)
+
+@Composable
+private fun PartyLine(name: String, text: String, modifier: Modifier = Modifier) {
+    val style = MaterialTheme.typography.bodyMedium.copy(shadow = partyShadow)
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(name, color = EsperColors.Cyan, style = style, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(
+            text,
+            color = Color.White,
+            style = style,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+    }
+}
+
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun PartyChatDialog(activity: Activity?, onDismiss: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        PartyChatBar(onDismiss)
+    }
+}
+
+@Composable
+private fun PartyChatBar(onDismiss: () -> Unit) {
     val state by PartySession.state.collectAsStateWithLifecycle()
-    var text by remember { mutableStateOf("") }
-    val messages = state.chat.takeLast(30)
-    val scroll = rememberScrollState()
-    LaunchedEffect(messages.size) { scroll.animateScrollTo(scroll.maxValue) }
-    PlayerPanel(
-        title = state.roomName,
-        subtitle = "${state.members.size} watching",
-        activity = activity,
-        scrollable = false,
-        onDismiss = onDismiss,
-        footer = {
-            Column(
-                Modifier.padding(horizontal = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+    var text by rememberSaveable { mutableStateOf("") }
+    val messages = state.chat.takeLast(30).asReversed()
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
+
+    LaunchedEffect(Unit) {
+        (view.parent as? DialogWindowProvider)?.window?.let { window ->
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            window.setDimAmount(0f)
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            WindowCompat.getInsetsController(window, view).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        delay(150)
+        focus.requestFocus()
+        keyboard?.show()
+    }
+
+    fun send() {
+        if (text.isBlank()) return
+        PartySession.sendChat(text)
+        text = ""
+        keyboard?.hide()
+        onDismiss()
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
+            .safeDrawingPadding()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        contentAlignment = Alignment.BottomStart,
+    ) {
+        Column(Modifier.widthIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(
+                Modifier.fillMaxWidth().heightIn(max = 72.dp),
+                reverseLayout = true,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                items(messages) { message -> PartyLine(message.name, message.text) }
+            }
+            if (text.isEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf("😂", "😮", "😢", "👏", "❤️", "🔥").forEach { emoji ->
                         Box(
                             Modifier
-                                .size(44.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
-                                .background(EsperColors.SurfaceHigh)
                                 .clickable { PartySession.sendReaction(emoji) },
                             contentAlignment = Alignment.Center,
-                        ) { Text(emoji, fontSize = 22.sp) }
+                        ) { Text(emoji, fontSize = 20.sp) }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = text,
-                        onValueChange = { text = it.take(500) },
-                        singleLine = true,
-                        placeholder = { Text("Message") },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        enabled = text.isNotBlank(),
-                        onClick = {
-                            PartySession.sendChat(text)
-                            text = ""
-                        },
-                    ) { Text("Send") }
-                }
             }
-        },
-    ) {
-        Column(
-            Modifier.weight(1f, fill = false).heightIn(min = 96.dp).verticalScroll(scroll),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (messages.isEmpty()) {
-                Text("No messages yet. Send a reaction or say hi.", color = EsperColors.Muted)
-            }
-            messages.forEach { message ->
-                Column(
-                    Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(EsperColors.SurfaceHigh.copy(alpha = 0.6f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        message.name,
-                        color = EsperColors.Cyan,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(message.text, color = EsperColors.Text)
-                }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicTextField(
+                    value = text,
+                    onValueChange = { text = it.take(500) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                    cursorBrush = SolidColor(EsperColors.Cyan),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { send() }),
+                    modifier = Modifier.weight(1f).focusRequester(focus),
+                    decorationBox = { field ->
+                        Box {
+                            if (text.isEmpty()) Text("Message", color = Color.White.copy(alpha = 0.5f))
+                            field()
+                        }
+                    },
+                )
+                TextButton(enabled = text.isNotBlank(), onClick = { send() }) { Text("Send") }
             }
         }
     }

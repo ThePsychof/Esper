@@ -2940,8 +2940,8 @@ internal fun TrackChoice(
     }
 }
 
-internal fun subtitleColor(color: String): Color =
-    when (color) {
+internal fun subtitleColor(color: String): Color {
+    val base = when (color.substringBefore('_')) {
         "yellow" -> Color(0xFFFFE08A)
         "cyan" -> EsperColors.Cyan
         "red" -> Color(0xFFFF6B6B)
@@ -2949,6 +2949,17 @@ internal fun subtitleColor(color: String): Color =
         "black" -> Color.Black
         else -> Color.White
     }
+    val brightness = when {
+        color.endsWith("_soft") -> 0.75f
+        color.endsWith("_dim") -> 0.55f
+        else -> 1f
+    }
+    return base.copy(
+        red = base.red * brightness,
+        green = base.green * brightness,
+        blue = base.blue * brightness,
+    )
+}
 
 internal fun subtitleBackgroundColor(color: String): Color =
     when (color) {

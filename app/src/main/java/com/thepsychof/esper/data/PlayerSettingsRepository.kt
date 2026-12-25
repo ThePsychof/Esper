@@ -28,6 +28,10 @@ data class PlayerSettings(
     val orientationMode: String = "system",
 )
 
+private val subtitleTextColors = listOf("white", "yellow", "cyan", "red", "green")
+    .flatMap { listOf(it, "${it}_soft", "${it}_dim") }
+    .toSet()
+
 class PlayerSettingsRepository(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
         "esper_player_settings",
@@ -72,7 +76,7 @@ class PlayerSettingsRepository(context: Context) {
         subtitleFontFamily = preferences.getString("subtitle_font_family", "default")
             ?.takeIf { it in setOf("default", "sans_serif", "serif", "monospace") } ?: "default",
         subtitleTextColor = preferences.getString("subtitle_text_color", "white")
-            ?.takeIf { it in setOf("white", "yellow", "cyan", "red", "green") } ?: "white",
+            ?.takeIf { it in subtitleTextColors } ?: "white",
         subtitleBackgroundColor = preferences.getString("subtitle_background_color", "black")
             ?.takeIf { it in setOf("black", "charcoal", "navy", "purple") } ?: "black",
         subtitleBackgroundOpacity = preferences.getFloat("subtitle_background_opacity", 0.72f).coerceIn(0f, 1f),
@@ -117,9 +121,7 @@ class PlayerSettingsRepository(context: Context) {
             )
             .putString(
                 "subtitle_text_color",
-                settings.subtitleTextColor.takeIf {
-                    it in setOf("white", "yellow", "cyan", "red", "green")
-                } ?: "white",
+                settings.subtitleTextColor.takeIf { it in subtitleTextColors } ?: "white",
             )
             .putString(
                 "subtitle_background_color",
