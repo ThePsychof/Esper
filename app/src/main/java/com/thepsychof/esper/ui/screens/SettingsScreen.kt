@@ -67,6 +67,7 @@ import com.thepsychof.esper.ui.SyncSettingsViewModel
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.esperGlass
 
 private const val DONATION_BTC_ADDRESS = "bc1q8fxtf2a892rsn0jr94zlev7wttfs9mqcp6kan9"
 
@@ -338,8 +339,8 @@ private fun SettingsSection(
     content: @Composable () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().animateContentSize(),
-        colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
+        modifier = Modifier.fillMaxWidth().animateContentSize().esperGlass(RoundedCornerShape(18.dp)),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = EsperColors.Text),
         shape = RoundedCornerShape(18.dp),
     ) {
         Column {
@@ -393,7 +394,7 @@ private fun ActionRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(EsperColors.SurfaceHigh)
+            .esperGlass(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp)
             .semantics { contentDescription = description },
@@ -536,7 +537,7 @@ private fun SyncProvidersSection(vm: SyncSettingsViewModel) {
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .background(EsperColors.SurfaceHigh)
+                .esperGlass(RoundedCornerShape(12.dp))
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {

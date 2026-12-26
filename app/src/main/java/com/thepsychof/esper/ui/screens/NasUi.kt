@@ -71,6 +71,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.thepsychof.esper.data.NasLibrary
 import com.thepsychof.esper.data.SelectedFolder
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.esperGlass
+import com.thepsychof.esper.ui.components.EsperDropdownMenu
+import androidx.compose.foundation.border
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -148,10 +151,20 @@ internal fun NasCard(
 ) {
     var menu by remember { mutableStateOf(false) }
     Card(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable(onClick = onOpen),
-        colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+            .then(
+                if (selected) {
+                    Modifier.border(1.dp, EsperColors.Violet, MaterialTheme.shapes.medium)
+                } else {
+                    Modifier
+                },
+            )
+            .esperGlass(MaterialTheme.shapes.medium)
+            .clickable(onClick = onOpen),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = EsperColors.Text),
         shape = MaterialTheme.shapes.medium,
-        border = if (selected) BorderStroke(1.dp, EsperColors.Violet) else null,
     ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
@@ -210,7 +223,7 @@ internal fun NasCard(
                     onClick = { menu = true },
                     modifier = Modifier.semantics { contentDescription = "Options for ${folder.displayName}" },
                 ) { Text("⋮", style = MaterialTheme.typography.titleLarge) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                EsperDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
                     DropdownMenuItem(
                         text = { Text("Rescan") },

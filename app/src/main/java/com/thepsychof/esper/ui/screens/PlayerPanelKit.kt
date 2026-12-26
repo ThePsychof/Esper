@@ -95,6 +95,9 @@ import com.thepsychof.esper.data.PlayerSettings
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.EsperGlass
+import com.thepsychof.esper.ui.theme.esperGlass
+import androidx.compose.ui.graphics.SolidColor
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -153,15 +156,20 @@ internal fun PlayerPanel(
                 modifier = Modifier.align(if (landscape) Alignment.CenterEnd else Alignment.BottomCenter),
             ) {
                 Surface(
-                    modifier = panelModifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-                    color = EsperColors.Surface,
+                    modifier = panelModifier
+                        .clip(shape)
+                        .background(
+                            Brush.verticalGradient(listOf(Color(0xF01B2342), Color(0xF50C1123))),
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                    color = Color.Transparent,
+                    contentColor = EsperColors.Text,
                     shape = shape,
-                    shadowElevation = 16.dp,
-                    border = BorderStroke(1.dp, EsperColors.Text.copy(alpha = 0.06f)),
+                    border = BorderStroke(1.dp, EsperGlass.Edge),
                 ) {
                     Column {
                         if (!landscape) {
@@ -277,8 +285,7 @@ internal fun PanelCard(modifier: Modifier = Modifier, content: @Composable Colum
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(EsperColors.SurfaceHigh.copy(alpha = 0.55f))
+            .esperGlass(RoundedCornerShape(18.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
@@ -291,6 +298,11 @@ internal fun PillChoice(label: String, selected: Boolean, onClick: () -> Unit) {
         Modifier
             .clip(RoundedCornerShape(50))
             .background(if (selected) EsperColors.Cyan else EsperColors.Text.copy(alpha = 0.08f))
+            .border(
+                1.dp,
+                if (selected) Color.Transparent else EsperColors.Text.copy(alpha = 0.12f),
+                RoundedCornerShape(50),
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -317,6 +329,11 @@ internal fun PanelButton(
             .alpha(if (enabled) 1f else 0.4f)
             .clip(RoundedCornerShape(14.dp))
             .background(if (accent) EsperColors.Cyan else EsperColors.Text.copy(alpha = 0.08f))
+            .border(
+                1.dp,
+                if (accent) Color.Transparent else EsperColors.Text.copy(alpha = 0.12f),
+                RoundedCornerShape(14.dp),
+            )
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
@@ -338,6 +355,7 @@ private fun RoundStepButton(label: String, onClick: () -> Unit) {
             .size(48.dp)
             .clip(CircleShape)
             .background(EsperColors.Text.copy(alpha = 0.1f))
+            .border(1.dp, EsperColors.Text.copy(alpha = 0.12f), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Text(label, color = EsperColors.Text, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
@@ -348,8 +366,7 @@ internal fun SegmentedTabs(options: List<String>, selectedIndex: Int, onSelect: 
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(EsperColors.SurfaceHigh.copy(alpha = 0.7f))
+            .esperGlass(RoundedCornerShape(14.dp))
             .padding(4.dp),
     ) {
         options.forEachIndexed { index, label ->
@@ -904,7 +921,11 @@ private fun ToolTile(entry: ToolEntry, modifier: Modifier) {
         modifier
             .clip(shape)
             .background(if (entry.active) EsperColors.Cyan.copy(alpha = 0.14f) else EsperColors.SurfaceHigh.copy(alpha = 0.6f))
-            .border(1.dp, if (entry.active) EsperColors.Cyan.copy(alpha = 0.5f) else Color.Transparent, shape)
+            .border(
+                1.dp,
+                if (entry.active) SolidColor(EsperColors.Cyan.copy(alpha = 0.5f)) else EsperGlass.Edge,
+                shape,
+            )
             .clickable(onClick = entry.onClick)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),

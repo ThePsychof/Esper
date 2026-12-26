@@ -12,6 +12,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import com.thepsychof.esper.ui.theme.EsperGlass
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
+import com.thepsychof.esper.ui.screens.LocalBottomBarSpace
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
@@ -75,6 +86,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -87,6 +100,10 @@ import com.thepsychof.esper.R
 import com.thepsychof.esper.data.NasLink
 import com.thepsychof.esper.data.isNasUri
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.esperBackdrop
+import com.thepsychof.esper.ui.theme.EsperHudShape
+import com.thepsychof.esper.ui.theme.esperGlass
+import androidx.compose.foundation.BorderStroke
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.components.EsperNotificationType
@@ -161,7 +178,7 @@ private fun MainTab(
         tween(180),
         label = "tabFill",
     )
-    val shape = if (emphasized) CircleShape else RoundedCornerShape(16.dp)
+    val shape = EsperHudShape
     Box(
         modifier
             .fillMaxHeight()
@@ -180,6 +197,13 @@ private fun MainTab(
                 .size(
                     width = if (emphasized) 48.dp else 64.dp,
                     height = if (emphasized) 48.dp else 32.dp,
+                )
+                .then(
+                    if (emphasized && selected) {
+                        Modifier.shadow(14.dp, shape, ambientColor = EsperColors.Cyan, spotColor = EsperColors.Cyan)
+                    } else {
+                        Modifier
+                    },
                 )
                 .clip(shape)
                 .background(fill)
@@ -255,6 +279,7 @@ fun EsperApp(
         }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { pendingDelete = null },
+            modifier = Modifier.border(1.dp, EsperGlass.Edge, RoundedCornerShape(28.dp)),
             containerColor = EsperColors.Surface,
             titleContentColor = EsperColors.Error,
             textContentColor = EsperColors.Text,
@@ -303,14 +328,9 @@ fun EsperApp(
             it != lastPresentedRefreshNotice
         }?.let {
             lastPresentedRefreshNotice = it
-            snackbarHostState.showEsperSnackbar(
-                it,
-                if (refreshState.error != null) {
-                    EsperNotificationType.ERROR
-                } else {
-                    EsperNotificationType.SUCCESS
-                },
-            )
+            if (refreshState.error != null) {
+                snackbarHostState.showEsperSnackbar(it, EsperNotificationType.ERROR)
+            }
             appRefreshViewModel.consumeMessage()
         }
     }
@@ -433,7 +453,15 @@ fun EsperApp(
     }
 
     Scaffold(
-        modifier = modifier,
+        modifier = modifier.then(
+            if (isPlayerDestination) {
+                Modifier.background(EsperColors.Background)
+            } else {
+                Modifier.esperBackdrop()
+            },
+        ),
+        containerColor = Color.Transparent,
+        contentColor = EsperColors.Text,
         contentWindowInsets = if (isPlayerDestination) {
             WindowInsets(0, 0, 0, 0)
         } else {
@@ -455,6 +483,7 @@ fun EsperApp(
                     onOpenNetworkStream = { showNetworkDialog = true },
                     onOpenParty = { openRootDestination("party") },
                     isRefreshing = refreshState.running,
+                    refreshFailed = refreshState.error != null,
                     refreshStage = refreshState.stage,
                     updateState = updateState,
                     onUpdateClick = updateViewModel::onUpdateClick,
@@ -463,14 +492,26 @@ fun EsperApp(
         },
         bottomBar = {
             if (!isImmersive) {
-                Surface(color = EsperColors.BackgroundElevated) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.systemBars.only(
+                                WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+                            ),
+                        )
+                        .padding(bottom = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .windowInsetsPadding(
-                                WindowInsets.systemBars.only(
-                                    WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
-                                ),
+                            .fillMaxWidth(0.6f)
+                            .clip(EsperHudShape)
+                            .background(EsperColors.SurfaceHigh)
+                            .border(
+                                1.dp,
+                                EsperGlass.Edge,
+                                EsperHudShape,
                             )
                             .height(64.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -492,7 +533,18 @@ fun EsperApp(
         NavHost(
             navController = navController,
             startDestination = MAIN_ROUTE,
-            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
+            modifier = Modifier
+                .padding(
+                    start = innerPadding.calculateStartPadding(LocalLayoutDirection.current),
+                    end = innerPadding.calculateEndPadding(LocalLayoutDirection.current),
+                    top = innerPadding.calculateTopPadding(),
+                    bottom = if (onMainRoute) {
+                        WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
+                    } else {
+                        innerPadding.calculateBottomPadding()
+                    },
+                )
+                .consumeWindowInsets(innerPadding),
         ) {
             val homePage: @Composable () -> Unit = {
                 val context = LocalContext.current
@@ -556,7 +608,14 @@ fun EsperApp(
                         ),
                     ),
                 ) { page ->
-                    pages[page.mod(TAB_COUNT)]()
+                    CompositionLocalProvider(
+                        LocalBottomBarSpace provides (
+                            innerPadding.calculateBottomPadding() -
+                                WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
+                            ).coerceAtLeast(0.dp),
+                    ) {
+                        pages[page.mod(TAB_COUNT)]()
+                    }
                 }
             }
             composable("party") {
@@ -650,13 +709,27 @@ private fun MainTopBar(
     onOpenNetworkStream: () -> Unit,
     onOpenParty: () -> Unit,
     isRefreshing: Boolean,
+    refreshFailed: Boolean,
     refreshStage: String?,
     updateState: UpdateUiState,
     onUpdateClick: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var wasRefreshing by remember { mutableStateOf(false) }
+    var showDone by remember { mutableStateOf(false) }
+    LaunchedEffect(isRefreshing) {
+        if (isRefreshing) {
+            wasRefreshing = true
+            showDone = false
+        } else if (wasRefreshing) {
+            wasRefreshing = false
+            showDone = !refreshFailed
+            delay(2_000)
+            showDone = false
+        }
+    }
     val mirrorContext = LocalContext.current
-    Surface(color = EsperColors.Background, contentColor = EsperColors.Text) {
+    Surface(color = Color.Transparent, contentColor = EsperColors.Text) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -684,6 +757,20 @@ private fun MainTopBar(
                     letterSpacing = 2.sp,
                 )
                 Spacer(Modifier.weight(1f))
+                if (isRefreshing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.padding(end = 12.dp).size(18.dp),
+                        color = EsperColors.Cyan,
+                        strokeWidth = 2.dp,
+                    )
+                } else if (showDone) {
+                    EsperIcon(
+                        EsperGlyph.CHECK,
+                        "Refresh finished",
+                        Modifier.padding(end = 12.dp).size(18.dp),
+                        EsperColors.Cyan,
+                    )
+                }
                 if (updateState.stage in setOf(
                         UpdateStage.AVAILABLE,
                         UpdateStage.DOWNLOADING,
@@ -726,12 +813,20 @@ private fun MainTopBar(
                     }
                 }
                 Box {
-                    IconButton(onClick = { expanded = true }) {
+                    IconButton(
+                        onClick = { expanded = true },
+                        modifier = Modifier.esperGlass(RoundedCornerShape(14.dp)),
+                    ) {
                         EsperIcon(EsperGlyph.MENU, "Open navigation menu", Modifier.size(24.dp), EsperColors.Cyan)
                     }
                     DropdownMenu(
                         expanded = expanded,
                         onDismissRequest = { expanded = false },
+                        shape = RoundedCornerShape(18.dp),
+                        containerColor = EsperGlass.Menu,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                        border = BorderStroke(1.dp, EsperGlass.Edge),
                     ) {
                         DropdownMenuItem(
                             text = { Text("Library") },
@@ -784,24 +879,6 @@ private fun MainTopBar(
                             },
                         )
                     }
-                }
-            }
-            if (isRefreshing) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LinearProgressIndicator(
-                        modifier = Modifier.weight(1f),
-                        color = EsperColors.Cyan,
-                        trackColor = EsperColors.BackgroundElevated,
-                    )
-                    Text(
-                        refreshStage ?: "Refreshing",
-                        modifier = Modifier.padding(start = 10.dp),
-                        color = EsperColors.Muted,
-                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                    )
                 }
             }
         }

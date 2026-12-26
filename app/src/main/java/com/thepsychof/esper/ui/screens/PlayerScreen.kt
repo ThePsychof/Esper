@@ -169,6 +169,10 @@ import com.thepsychof.esper.ui.ScreenMirror
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.EsperGlass
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -195,6 +199,11 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
 
 internal val playbackSpeeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f)
+
+internal val PlayerGlassFill = Brush.verticalGradient(listOf(Color(0xB3222B4A), Color(0xCC0B1020)))
+
+internal fun Modifier.playerGlass(shape: Shape): Modifier =
+    clip(shape).background(PlayerGlassFill).border(1.dp, EsperGlass.Edge, shape)
 
 private enum class TrackDialog { AUDIO, SUBTITLES }
 private enum class PlayerGesture { SEEK, BRIGHTNESS, VOLUME }
@@ -586,7 +595,7 @@ fun PlayerScreen(
     var nextCountdown by remember(playerSettings.nextEpisodeCountdownSeconds) {
         mutableIntStateOf(playerSettings.nextEpisodeCountdownSeconds)
     }
-    var showRemainingTime by rememberSaveable { mutableStateOf(false) }
+    var showRemainingTime by rememberSaveable { mutableStateOf(true) }
     val hadKeepScreenOn = remember(activity) {
         activity?.window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
     }
@@ -1520,8 +1529,9 @@ fun PlayerScreen(
 
         if ((!state.isReady && state.durationMs <= 0) || state.error != null) {
             Surface(
-                modifier = Modifier.align(Alignment.Center).offset(y = (-112).dp).padding(20.dp),
-                color = EsperColors.Background.copy(alpha = 0.82f),
+                modifier = Modifier.align(Alignment.Center).offset(y = (-112).dp).padding(20.dp)
+                    .playerGlass(RoundedCornerShape(16.dp)),
+                color = Color.Transparent,
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Row(
@@ -1562,7 +1572,8 @@ fun PlayerScreen(
                     Modifier
                         .size(52.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.72f))
+                        .background(PlayerGlassFill)
+                        .border(1.dp, EsperGlass.Edge, CircleShape)
                         .then(
                             if (unlocking) {
                                 Modifier.clickable {
@@ -1618,8 +1629,9 @@ fun PlayerScreen(
 
         state.unsupportedVideoFormat?.takeIf { !inPip }?.let { format ->
             Surface(
-                modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                color = Color.Black.copy(alpha = 0.8f),
+                modifier = Modifier.align(Alignment.Center).padding(24.dp)
+                    .playerGlass(RoundedCornerShape(16.dp)),
+                color = Color.Transparent,
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Column(
@@ -1669,8 +1681,9 @@ fun PlayerScreen(
                             tween(220),
                             label = "resumePad",
                         ).value,
-                    ),
-                color = Color.Black.copy(alpha = 0.75f),
+                    )
+                    .playerGlass(RoundedCornerShape(12.dp)),
+                color = Color.Transparent,
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1688,8 +1701,8 @@ fun PlayerScreen(
                         tween(220),
                         label = "shotPad",
                     ).value,
-                ),
-                color = EsperColors.Background.copy(alpha = 0.88f),
+                ).playerGlass(RoundedCornerShape(14.dp)),
+                color = Color.Transparent,
                 shape = RoundedCornerShape(14.dp),
             ) {
                 Text(
@@ -2232,36 +2245,28 @@ private fun PlayerGestureOverlay(feedback: GestureFeedback, modifier: Modifier =
         } else when (feedback.gesture) {
             PlayerGesture.SEEK -> {
                 val reverse = feedback.label.startsWith("−")
-                Surface(
-                    modifier = Modifier
+                Row(
+                    Modifier
                         .align(if (reverse) Alignment.CenterStart else Alignment.CenterEnd)
-                        .fillMaxWidth(0.38f)
-                        .padding(horizontal = 20.dp),
-                    color = Color.Black.copy(alpha = 0.34f),
-                    shape = RoundedCornerShape(8.dp),
+                        .padding(horizontal = 48.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(PlayerGlassFill, alpha = 0.55f)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(
-                        Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            repeat(2) {
-                                EsperIcon(
-                                    if (reverse) EsperGlyph.REWIND else EsperGlyph.FORWARD,
-                                    null,
-                                    Modifier.size(24.dp),
-                                    EsperColors.Text,
-                                )
-                            }
-                        }
-                        Text(
-                            feedback.label,
-                            color = EsperColors.Text,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                        )
-                    }
+                    EsperIcon(
+                        if (reverse) EsperGlyph.REWIND else EsperGlyph.FORWARD,
+                        null,
+                        Modifier.size(16.dp),
+                        EsperColors.Text,
+                    )
+                    Text(
+                        feedback.label,
+                        color = EsperColors.Text,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
                 }
             }
             PlayerGesture.BRIGHTNESS, PlayerGesture.VOLUME -> {
@@ -2270,9 +2275,10 @@ private fun PlayerGestureOverlay(feedback: GestureFeedback, modifier: Modifier =
                 Surface(
                     modifier = Modifier
                         .align(if (brightness) Alignment.CenterStart else Alignment.CenterEnd)
-                        .padding(horizontal = 24.dp),
-                    color = Color.Black.copy(alpha = 0.62f),
-                    shape = RoundedCornerShape(8.dp),
+                        .padding(horizontal = 24.dp)
+                        .playerGlass(RoundedCornerShape(16.dp)),
+                    color = Color.Transparent,
+                    shape = RoundedCornerShape(16.dp),
                 ) {
                     Row(
                         Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2297,10 +2303,22 @@ private fun PlayerGestureOverlay(feedback: GestureFeedback, modifier: Modifier =
                     }
                 }
             }
-            null -> {
+            null -> if (feedback.label == "2x") {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(PlayerGlassFill, alpha = 0.45f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        feedback.label,
+                        color = EsperColors.Text,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+            } else {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.playerGlass(RoundedCornerShape(14.dp)),
+                    color = Color.Transparent,
+                    shape = RoundedCornerShape(14.dp),
                 ) {
                     Text(
                         feedback.label,
@@ -2335,7 +2353,7 @@ private fun GestureLevelMeter(
                 Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(value)
-                    .background(EsperColors.Cyan),
+                    .background(Brush.verticalGradient(listOf(EsperColors.Cyan, EsperColors.Violet))),
             )
         }
         EsperIcon(glyph, title, Modifier.size(22.dp), EsperColors.Text)
@@ -2437,17 +2455,10 @@ private fun PlayerControlsOverlay(
 
     Box(Modifier.fillMaxSize()) {
         Box(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().height(150.dp).background(
-                Brush.verticalGradient(
-                    listOf(Color.Black.copy(alpha = 0.82f), Color.Black.copy(alpha = 0.35f), Color.Transparent),
-                ),
-            ),
-        )
-        Box(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (compact) 110.dp else 130.dp)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f), Color.Black.copy(alpha = 0.9f)),
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.3f), Color.Black.copy(alpha = 0.6f)),
                     ),
                 ),
         )
@@ -2555,8 +2566,9 @@ private fun PlayerControlsOverlay(
 
         if (ended && nextEpisode != null && !autoAdvanceCancelled) {
             Surface(
-                modifier = Modifier.align(Alignment.Center).padding(horizontal = 28.dp),
-                color = EsperColors.Background.copy(alpha = 0.9f),
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 28.dp)
+                    .playerGlass(RoundedCornerShape(18.dp)),
+                color = Color.Transparent,
                 shape = RoundedCornerShape(18.dp),
             ) {
                 Column(
@@ -2702,7 +2714,7 @@ private fun MxRoundButton(
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .clip(CircleShape)
             .background(
-                if (highlighted) EsperColors.Cyan.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.45f),
+                if (highlighted) EsperColors.Cyan.copy(alpha = 0.18f) else Color.Transparent,
             )
             .combinedClickable(
                 interactionSource = interaction,
@@ -2717,7 +2729,9 @@ private fun MxRoundButton(
             )
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { content() }
+    ) {
+        content()
+    }
 }
 
 @Composable
@@ -2728,6 +2742,7 @@ internal fun PlayerAssetButton(
     buttonSize: Dp = 48.dp,
     iconSize: Dp = 32.dp,
     overlayText: String? = null,
+    glass: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -2741,6 +2756,7 @@ internal fun PlayerAssetButton(
             .size(buttonSize)
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .clip(CircleShape)
+            .then(if (glass) Modifier.playerGlass(CircleShape) else Modifier)
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -2880,7 +2896,11 @@ private fun PlayerTimeline(
             )
             if (fraction > 0f) {
                 drawLine(
-                    color = EsperColors.Cyan,
+                    brush = Brush.horizontalGradient(
+                        listOf(EsperColors.Violet, EsperColors.Cyan),
+                        startX = startX,
+                        endX = progressX.coerceAtLeast(startX + 1f),
+                    ),
                     start = Offset(startX, centerY),
                     end = Offset(progressX, centerY),
                     strokeWidth = trackWidth.toPx(),
@@ -2897,6 +2917,11 @@ private fun PlayerTimeline(
                     )
                 }
             }
+            drawCircle(
+                color = EsperColors.Cyan.copy(alpha = 0.28f),
+                radius = thumbRadius.toPx() * 2f,
+                center = Offset(progressX, centerY),
+            )
             drawCircle(
                 color = EsperColors.Text,
                 radius = thumbRadius.toPx(),
@@ -2918,8 +2943,13 @@ internal fun TrackChoice(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(
-                if (selected) EsperColors.Cyan.copy(alpha = 0.14f)
-                else EsperColors.SurfaceHigh.copy(alpha = 0.5f),
+                if (selected) SolidColor(EsperColors.Cyan.copy(alpha = 0.14f))
+                else EsperGlass.Fill,
+            )
+            .border(
+                1.dp,
+                if (selected) SolidColor(EsperColors.Cyan.copy(alpha = 0.55f)) else EsperGlass.Edge,
+                RoundedCornerShape(14.dp),
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),

@@ -85,6 +85,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.thepsychof.esper.data.TmdbArtworkCache
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.EsperGlass
+import com.thepsychof.esper.ui.theme.EsperHudShape
+import com.thepsychof.esper.ui.theme.esperGlass
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import java.io.IOException
 
 @Composable
@@ -146,7 +151,7 @@ fun ArtworkImage(
 
     Box(
         modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(EsperHudShape)
             .background(
                 Brush.linearGradient(
                     listOf(EsperColors.SurfaceHigh, EsperColors.BackgroundElevated, EsperColors.Surface),
@@ -235,22 +240,29 @@ fun PosterCard(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(0.68f)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(EsperHudShape)
                 .background(EsperColors.Surface)
+                .border(1.dp, EsperGlass.Edge, EsperHudShape)
                 .then(
                     if (progress != null) {
                         Modifier.drawWithContent {
                             drawContent()
-                            val barHeight = 3.dp.toPx()
-                            drawRect(
-                                color = EsperColors.Background,
-                                topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - barHeight),
-                                size = androidx.compose.ui.geometry.Size(size.width, barHeight),
+                            val barHeight = 4.dp.toPx()
+                            val inset = 12.dp.toPx()
+                            val top = size.height - barHeight - 10.dp.toPx()
+                            val track = size.width - inset * 2
+                            val corner = androidx.compose.ui.geometry.CornerRadius(barHeight / 2)
+                            drawRoundRect(
+                                color = Color.Black.copy(alpha = 0.55f),
+                                topLeft = androidx.compose.ui.geometry.Offset(inset, top),
+                                size = androidx.compose.ui.geometry.Size(track, barHeight),
+                                cornerRadius = corner,
                             )
-                            drawRect(
-                                color = EsperColors.Cyan,
-                                topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - barHeight),
-                                size = androidx.compose.ui.geometry.Size(size.width * animatedProgress, barHeight),
+                            drawRoundRect(
+                                brush = EsperGlass.Accent,
+                                topLeft = androidx.compose.ui.geometry.Offset(inset, top),
+                                size = androidx.compose.ui.geometry.Size(track * animatedProgress, barHeight),
+                                cornerRadius = corner,
                             )
                         }
                     } else Modifier
@@ -273,7 +285,8 @@ fun PosterCard(
                 Surface(
                     modifier = Modifier.padding(8.dp),
                     color = EsperColors.Background.copy(alpha = 0.78f),
-                    shape = RoundedCornerShape(50),
+                    shape = androidx.compose.foundation.shape.CutCornerShape(6.dp),
+                    border = BorderStroke(1.dp, EsperColors.Cyan.copy(alpha = 0.6f)),
                 ) {
                 Box(Modifier.padding(5.dp).size(18.dp), contentAlignment = Alignment.Center) {
                     EsperIcon(EsperGlyph.CHECK, "Watched", Modifier.fillMaxSize(), EsperColors.Cyan)
@@ -281,7 +294,15 @@ fun PosterCard(
                 }
             }
             if (menu != null) {
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    shape = EsperHudShape,
+                    containerColor = EsperGlass.Menu,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    border = BorderStroke(1.dp, EsperGlass.Edge),
+                ) {
                     menu { menuOpen = false }
                 }
             }
@@ -322,8 +343,9 @@ fun HeroBanner(
         modifier
             .fillMaxWidth()
             .height(bannerHeight)
-            .clip(RoundedCornerShape(24.dp))
-            .background(EsperColors.BackgroundElevated),
+            .clip(EsperHudShape)
+            .background(EsperColors.BackgroundElevated)
+            .border(1.dp, EsperGlass.Edge, EsperHudShape),
     ) {
         ArtworkImage(
             request = artwork,
@@ -338,7 +360,7 @@ fun HeroBanner(
                     Brush.verticalGradient(
                         0f to Color.Black.copy(alpha = 0.04f),
                         0.38f to EsperColors.Background.copy(alpha = 0.36f),
-                        1f to EsperColors.Background,
+                        1f to EsperColors.Background.copy(alpha = 0.92f),
                     ),
                 ),
         )
@@ -346,12 +368,18 @@ fun HeroBanner(
             Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            Text(
-                eyebrow.uppercase(),
-                style = MaterialTheme.typography.labelMedium,
-                color = EsperColors.Cyan,
-                fontWeight = FontWeight.Bold,
-            )
+            if (eyebrow.isNotBlank()) {
+                Text(
+                    eyebrow.uppercase(),
+                    modifier = Modifier
+                        .clip(EsperHudShape)
+                        .background(EsperColors.Background.copy(alpha = 0.6f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = EsperColors.Cyan,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             Text(
                 title,
                 style = MaterialTheme.typography.headlineLarge,
@@ -369,7 +397,15 @@ fun HeroBanner(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (onPlay != null) {
-                    androidx.compose.material3.Button(onClick = onPlay) {
+                    Box(
+                        Modifier
+                            .width(72.dp)
+                            .height(44.dp)
+                            .clip(EsperHudShape)
+                            .background(EsperGlass.Accent)
+                            .clickable(onClick = onPlay),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         EsperIcon(EsperGlyph.PLAY, "Play", Modifier.size(22.dp), EsperColors.Background)
                     }
                 }
@@ -386,12 +422,21 @@ fun ContentHeading(title: String, modifier: Modifier = Modifier, trailing: Strin
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleLarge,
-            color = EsperColors.Text,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .width(4.dp)
+                    .height(18.dp)
+                    .background(Brush.verticalGradient(listOf(EsperColors.Magenta, EsperColors.Cyan))),
+            )
+            Text(
+                title,
+                modifier = Modifier.padding(start = 10.dp),
+                style = MaterialTheme.typography.titleLarge,
+                color = EsperColors.Text,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
         if (trailing != null) {
             Text(trailing, style = MaterialTheme.typography.labelMedium, color = EsperColors.Muted)
         }
@@ -438,8 +483,7 @@ fun EmptyCinemaState(
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(EsperColors.BackgroundElevated)
+            .esperGlass(EsperHudShape)
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -450,6 +494,24 @@ fun EmptyCinemaState(
 }
 
 private fun Modifier.widthPoster(): Modifier = this.then(Modifier.width(142.dp))
+
+@Composable
+fun EsperDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        shape = EsperHudShape,
+        containerColor = EsperGlass.Menu,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, EsperGlass.Edge),
+        content = content,
+    )
+}
 
 /** Icon button. Long-press shows what it does. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -482,8 +544,7 @@ fun IconAction(
             .heightIn(min = 44.dp)
             .widthIn(min = 44.dp)
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
-            .clip(RoundedCornerShape(50))
-            .background(EsperColors.SurfaceHigh)
+            .esperGlass(RoundedCornerShape(50))
             .combinedClickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -538,7 +599,12 @@ fun SearchHeader(
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                shape = RoundedCornerShape(50),
+                shape = EsperHudShape,
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = EsperColors.Cyan,
+                    unfocusedBorderColor = EsperColors.Violet.copy(alpha = 0.6f),
+                    cursorColor = EsperColors.Magenta,
+                ),
             )
             LaunchedEffect(Unit) {
                 if (wantFocus) {

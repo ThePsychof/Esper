@@ -75,6 +75,8 @@ import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.components.EmptyCinemaState
 import com.thepsychof.esper.ui.components.NeonPullToRefreshBox
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.esperGlass
+import androidx.compose.ui.graphics.Color
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
@@ -276,11 +278,12 @@ fun LibraryScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
                         .alpha(if (file.folderId in offlineNas) 0.45f else 1f)
+                        .esperGlass(MaterialTheme.shapes.medium)
                         .clickable {
                             viewModel.clearMessage()
                             onPlay(file)
                         },
-                    colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = EsperColors.Text),
                     shape = MaterialTheme.shapes.medium,
                 ) {
                     Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -598,8 +601,8 @@ private fun ManualIdentificationDialog(
 private fun MetadataIdentificationCard(state: MetadataIdentificationUiState) {
     if (!state.running && !state.complete && state.error == null) return
     Card(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-        colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).esperGlass(MaterialTheme.shapes.medium),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = EsperColors.Text),
         shape = MaterialTheme.shapes.medium,
     ) {
         Column(
@@ -667,8 +670,9 @@ private fun MetadataReviewRow(
     onChoose: (TmdbCandidate) -> Unit,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        color = EsperColors.Surface,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).esperGlass(MaterialTheme.shapes.medium),
+        color = Color.Transparent,
+        contentColor = EsperColors.Text,
         shape = MaterialTheme.shapes.medium,
     ) {
         Column(
@@ -708,8 +712,8 @@ private fun MetadataReviewRow(
 @Composable
 private fun FolderRow(folder: SelectedFolder, enabled: Boolean, onRemove: () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-        colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).esperGlass(MaterialTheme.shapes.medium),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = EsperColors.Text),
         shape = MaterialTheme.shapes.medium,
     ) {
         Row(
@@ -747,8 +751,8 @@ private fun FolderRow(folder: SelectedFolder, enabled: Boolean, onRemove: () -> 
 @Composable
 private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
     Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
+        modifier = modifier.esperGlass(MaterialTheme.shapes.medium),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = EsperColors.Text),
         shape = MaterialTheme.shapes.medium,
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp)) {

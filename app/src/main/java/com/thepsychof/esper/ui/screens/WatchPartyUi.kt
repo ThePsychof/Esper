@@ -53,6 +53,9 @@ import com.thepsychof.esper.ui.BrowseViewModel
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.EsperGlass
+import com.thepsychof.esper.ui.theme.esperGlass
+import androidx.compose.foundation.border
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.background
@@ -105,7 +108,7 @@ fun WatchPartyScreen(
         onDispose { PartySession.stopDiscovery() }
     }
 
-    Surface(modifier.fillMaxSize(), color = EsperColors.Background, contentColor = EsperColors.Text) {
+    Surface(modifier.fillMaxSize(), color = Color.Transparent, contentColor = EsperColors.Text) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -146,6 +149,9 @@ fun WatchPartyScreen(
                         fontSize = 34.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 6.sp,
+                        modifier = Modifier
+                            .esperGlass(RoundedCornerShape(16.dp))
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
                     )
                     Text(
                         "Friends on the same Wi-Fi will see this room. Manual address: ${state.address}",
@@ -208,7 +214,7 @@ fun WatchPartyScreen(
                             code = ""
                             joinTarget = room
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().esperGlass(RoundedCornerShape(16.dp)),
                     ) { Text(room.name) }
                 }
                 OutlinedTextField(
@@ -318,8 +324,7 @@ private fun LibraryVideoPickerDialog(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(EsperColors.SurfaceHigh)
+                        .esperGlass(RoundedCornerShape(12.dp))
                         .clickable(onClick = onPickOutside)
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -343,8 +348,7 @@ private fun LibraryVideoPickerDialog(
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(EsperColors.SurfaceHigh.copy(alpha = 0.5f))
+                                .esperGlass(RoundedCornerShape(12.dp))
                                 .clickable { onPickLibrary(entry.file) }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                         ) {
@@ -478,7 +482,7 @@ private fun PartyChatBar(onDismiss: () -> Unit) {
                         Box(
                             Modifier
                                 .size(36.dp)
-                                .clip(CircleShape)
+                                .playerGlass(CircleShape)
                                 .clickable { PartySession.sendReaction(emoji) },
                             contentAlignment = Alignment.Center,
                         ) { Text(emoji, fontSize = 20.sp) }
@@ -488,8 +492,7 @@ private fun PartyChatBar(onDismiss: () -> Unit) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.Black.copy(alpha = 0.45f))
+                    .playerGlass(RoundedCornerShape(50))
                     .padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

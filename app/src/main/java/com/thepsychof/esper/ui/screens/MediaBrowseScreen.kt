@@ -58,6 +58,7 @@ import com.thepsychof.esper.ui.PlaybackStatusViewModel
 import com.thepsychof.esper.ui.QuickSyncViewModel
 import com.thepsychof.esper.ui.components.ContentHeading
 import com.thepsychof.esper.ui.components.EmptyCinemaState
+import com.thepsychof.esper.ui.components.EsperDropdownMenu
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.components.HeroBanner
@@ -71,10 +72,17 @@ import com.thepsychof.esper.ui.components.ArtworkRequest
 import com.thepsychof.esper.ui.components.ArtworkRequests
 import com.thepsychof.esper.ui.components.TitleCardLayout
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.EsperGlass
+import com.thepsychof.esper.ui.theme.esperGlass
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 
 enum class BrowseSection { HOME, MOVIES, SHOWS, UNKNOWN }
+
+internal val LocalBottomBarSpace = androidx.compose.runtime.compositionLocalOf { 0.dp }
 
 private enum class MovieSort(val label: String) {
     RECENTLY_ADDED("Recently added"),
@@ -185,7 +193,7 @@ private fun HomeCinemaScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 28.dp + LocalBottomBarSpace.current),
         ) {
         item {
             Row(
@@ -202,7 +210,13 @@ private fun HomeCinemaScreen(
                     )
                 }
                 if (onOpenVideo != null) {
-                    OutlinedButton(onClick = onOpenVideo) {
+                    OutlinedButton(
+                        onClick = onOpenVideo,
+                        border = BorderStroke(1.dp, EsperGlass.Edge),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = EsperColors.SurfaceHigh.copy(alpha = 0.6f),
+                        ),
+                    ) {
                         EsperIcon(
                             EsperGlyph.ADD,
                             "Open video",
@@ -233,7 +247,7 @@ private fun HomeCinemaScreen(
                     HeroBanner(
                         artwork = artwork,
                         eyebrow = when {
-                            continueStoryEntry != null -> "Continue your story"
+                            continueStoryEntry != null -> ""
                             featured.movie?.year != null -> "Movie · ${featured.movie.year}"
                             featured.show?.firstAirDate != null -> "Series · ${featured.show.firstAirDate.take(4)}"
                             else -> "From your library"
@@ -379,7 +393,7 @@ private fun MovieBrowseScreen(
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 142.dp),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp + LocalBottomBarSpace.current),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -397,7 +411,7 @@ private fun MovieBrowseScreen(
                 ) {
                     Box {
                         IconAction(EsperGlyph.SORT, "Sort: ${sort.label}", { sortMenu = true })
-                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                        EsperDropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
                             MovieSort.values().forEach { option ->
                                 DropdownMenuItem(
                                     text = { Text(option.label) },
@@ -417,7 +431,7 @@ private fun MovieBrowseScreen(
                                 { yearMenu = true },
                                 badge = selectedYear?.toString(),
                             )
-                            DropdownMenu(expanded = yearMenu, onDismissRequest = { yearMenu = false }) {
+                            EsperDropdownMenu(expanded = yearMenu, onDismissRequest = { yearMenu = false }) {
                                 DropdownMenuItem(
                                     text = { Text("All years") },
                                     onClick = { selectedYear = null; yearMenu = false },
@@ -491,7 +505,7 @@ private fun ShowBrowseScreen(
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 142.dp),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp + LocalBottomBarSpace.current),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -607,7 +621,12 @@ private fun UnknownBrowseScreen(
                 }
             }
         items(entries, key = { "unknown-${it.file.id}" }) { entry ->
-            Surface(shape = RoundedCornerShape(18.dp), color = EsperColors.Surface) {
+            Surface(
+                modifier = Modifier.esperGlass(RoundedCornerShape(18.dp)),
+                shape = RoundedCornerShape(18.dp),
+                color = Color.Transparent,
+                contentColor = EsperColors.Text,
+            ) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(entry.file.displayName, style = MaterialTheme.typography.titleMedium)
                     Text(entry.file.mimeType ?: "Local video", color = EsperColors.Muted)

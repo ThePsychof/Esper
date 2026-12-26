@@ -45,6 +45,9 @@ import com.thepsychof.esper.ui.components.ArtworkRequests
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.EsperGlass
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.SolidColor
 import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
@@ -193,8 +196,13 @@ internal fun PlaybackQueueRow(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(
-                if (selected) EsperColors.Cyan.copy(alpha = 0.14f)
-                else EsperColors.SurfaceHigh.copy(alpha = 0.45f),
+                if (selected) SolidColor(EsperColors.Cyan.copy(alpha = 0.14f))
+                else EsperGlass.Fill,
+            )
+            .border(
+                1.dp,
+                if (selected) SolidColor(EsperColors.Cyan.copy(alpha = 0.55f)) else EsperGlass.Edge,
+                RoundedCornerShape(16.dp),
             )
             .clickable(onClick = onClick)
             .padding(10.dp),

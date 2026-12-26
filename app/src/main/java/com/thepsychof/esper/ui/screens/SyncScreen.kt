@@ -76,6 +76,10 @@ import com.thepsychof.esper.ui.components.ArtworkRequests
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.esperGlass
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -215,30 +219,7 @@ fun SyncScreen(
             }
         }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    if (overview.enabledProviderNames.isEmpty()) {
-                        "No service is on. Connect and turn one on in Settings → Sync."
-                    } else {
-                        "Sends to: ${overview.enabledProviderNames.joinToString(", ")}"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (overview.enabledProviderNames.isEmpty()) EsperColors.Violet else EsperColors.Text,
-                )
-                Text(
-                    "Add-only: Sync never changes or removes anything on a service.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = EsperColors.Muted,
-                )
-                if (overview.partialCount > 0) {
-                    Text(
-                        "${overview.partialCount} viewing${if (overview.partialCount == 1) "" else "s"} " +
-                            "partly synced. Select and sync again to finish.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = EsperColors.Violet,
-                    )
-                }
-            }
+            SyncTargetsPanel(overview.enabledProviderNames, overview.partialCount)
         }
         item {
             fun isSelected(state: TraktEventSyncState): Boolean {
@@ -288,8 +269,8 @@ fun SyncScreen(
         }
         item {
             Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
+                modifier = Modifier.fillMaxWidth().esperGlass(MaterialTheme.shapes.medium),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = EsperColors.Text),
             ) {
                 Column(
                     Modifier.fillMaxWidth().padding(16.dp),
@@ -429,8 +410,8 @@ fun SyncScreen(
         if (overview.events.isEmpty()) {
             item {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = EsperColors.BackgroundElevated),
+                    modifier = Modifier.fillMaxWidth().esperGlass(MaterialTheme.shapes.medium),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = EsperColors.Text),
                 ) {
                     Column(
                         Modifier.fillMaxWidth().padding(20.dp),
@@ -527,6 +508,85 @@ fun SyncScreen(
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun SyncTargetsPanel(providers: Collection<String>, partialCount: Int) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .esperGlass(RoundedCornerShape(20.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (providers.isEmpty()) {
+            Text(
+                "No service is on. Connect and turn one on in Settings → Sync.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = EsperColors.Violet,
+            )
+        } else {
+            Text(
+                "Sends to:",
+                style = MaterialTheme.typography.labelMedium,
+                color = EsperColors.Cyan,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                providers.forEach { name -> SyncTargetChip(name) }
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color.White.copy(alpha = 0.10f)),
+        )
+        Text(
+            "Add-only: Sync never changes or removes anything on a service.",
+            style = MaterialTheme.typography.bodySmall,
+            color = EsperColors.Muted,
+        )
+        if (partialCount > 0) {
+            Text(
+                "$partialCount viewing${if (partialCount == 1) "" else "s"} " +
+                    "partly synced. Select and sync again to finish.",
+                style = MaterialTheme.typography.bodySmall,
+                color = EsperColors.Violet,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SyncTargetChip(name: String) {
+    val logo = when (name.lowercase().filter { it.isLetter() }) {
+        "trakt" -> R.drawable.trakt_logo
+        "flicklist" -> R.drawable.flicklist_logo
+        "simkl" -> R.drawable.simkl_logo
+        else -> null
+    }
+    Row(
+        Modifier
+            .esperGlass(RoundedCornerShape(50))
+            .padding(start = 8.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (logo != null) {
+            Image(
+                painter = painterResource(logo),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)),
+            )
+            Spacer(Modifier.width(8.dp))
+        } else {
+            Spacer(Modifier.width(6.dp).height(24.dp))
+        }
+        Text(name, style = MaterialTheme.typography.labelLarge, color = EsperColors.Text)
+    }
+}
+
+@Composable
 private fun TraktAccountCard(
     connected: Boolean,
     username: String?,
@@ -614,9 +674,16 @@ private fun TraktWatchEventRow(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .then(
+                if (selected) {
+                    Modifier.border(1.dp, EsperColors.Cyan, RoundedCornerShape(16.dp))
+                } else {
+                    Modifier
+                },
+            )
+            .esperGlass(RoundedCornerShape(16.dp))
             .clickable(enabled = canSelect) { onSelectedChange(!selected) },
-        colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = EsperColors.Text),
         shape = RoundedCornerShape(16.dp),
     ) {
         Row(
@@ -712,13 +779,11 @@ private fun SyncStatCard(
     selected: Boolean = false,
 ) {
     Card(
-        border = if (selected) BorderStroke(2.dp, color) else null,
-        modifier = if (onClick != null) {
-            modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
-        } else {
-            modifier
-        },
-        colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
+        modifier = modifier
+            .then(if (selected) Modifier.border(2.dp, color, RoundedCornerShape(16.dp)) else Modifier)
+            .esperGlass(RoundedCornerShape(16.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = EsperColors.Text),
         shape = RoundedCornerShape(16.dp),
     ) {
         Column(
@@ -780,8 +845,8 @@ private fun SyncErrorsScreen(
             }
             items(list, key = { "${it.provider}:${it.eventId}" }) { row ->
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
+                    modifier = Modifier.fillMaxWidth().esperGlass(MaterialTheme.shapes.medium),
+                    colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = EsperColors.Text),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(titles[row.eventId] ?: "Viewing", style = MaterialTheme.typography.bodyLarge)

@@ -49,6 +49,8 @@ import com.thepsychof.esper.ui.components.ArtworkRequests
 import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.IconAction
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.esperGlass
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -150,8 +152,8 @@ private fun UnidentifiedRowCard(
     onDelete: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = EsperColors.Surface),
+        modifier = Modifier.fillMaxWidth().esperGlass(RoundedCornerShape(16.dp)),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = EsperColors.Text),
         shape = RoundedCornerShape(16.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {

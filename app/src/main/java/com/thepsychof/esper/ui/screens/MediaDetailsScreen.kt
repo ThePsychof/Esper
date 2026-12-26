@@ -76,6 +76,16 @@ import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.components.MediaDeleteRequests
 import com.thepsychof.esper.ui.components.RatingButton
 import com.thepsychof.esper.ui.theme.EsperColors
+import com.thepsychof.esper.ui.theme.EsperGlass
+import com.thepsychof.esper.ui.theme.esperGlass
+import com.thepsychof.esper.ui.components.EsperDropdownMenu
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
@@ -200,20 +210,33 @@ fun MediaDetailsScreen(
                 ArtworkImage(
                     request = backdrop,
                     contentDescription = "$title backdrop",
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                Brush.verticalGradient(0.35f to Color.Black, 1f to Color.Transparent),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
                 )
                 Box(
                     Modifier.fillMaxSize().background(
                         Brush.verticalGradient(
                             0f to EsperColors.Background.copy(alpha = 0.02f),
                             0.44f to EsperColors.Background.copy(alpha = 0.4f),
-                            1f to EsperColors.Background,
+                            1f to Color.Transparent,
                         ),
                     ),
                 )
                 OutlinedButton(
                     onClick = onBack,
                     modifier = Modifier.align(Alignment.TopStart).padding(18.dp),
+                    border = BorderStroke(1.dp, EsperGlass.Edge),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = EsperColors.Background.copy(alpha = 0.6f),
+                    ),
                 ) {
                     EsperIcon(EsperGlyph.BACK, null, Modifier.size(18.dp), EsperColors.Text)
                     Text("Back")
@@ -222,13 +245,12 @@ fun MediaDetailsScreen(
                     IconButton(
                         onClick = { menuOpen = true },
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f))
+                            .esperGlass(CircleShape)
                             .semantics { contentDescription = "More options" },
                     ) {
                         Text("⋮", color = EsperColors.Text, fontSize = 24.sp)
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    EsperDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         val watched = entry.status?.isWatched == true
                         DropdownMenuItem(
                             text = {
@@ -359,7 +381,10 @@ fun MediaDetailsScreen(
                     ArtworkImage(
                         poster,
                         "$title poster",
-                        Modifier.size(width = 92.dp, height = 136.dp).nasTagged(listOf(playTarget.file)),
+                        Modifier
+                            .size(width = 92.dp, height = 136.dp)
+                            .nasTagged(listOf(playTarget.file))
+                            .border(1.dp, EsperGlass.Edge, RoundedCornerShape(16.dp)),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(title, style = MaterialTheme.typography.titleLarge)
@@ -489,7 +514,7 @@ fun MediaDetailsScreen(
                                     ) {
                                         Text("⋮", color = EsperColors.Muted, fontSize = 22.sp)
                                     }
-                                    DropdownMenu(expanded = seasonMenu, onDismissRequest = { seasonMenu = false }) {
+                                    EsperDropdownMenu(expanded = seasonMenu, onDismissRequest = { seasonMenu = false }) {
                                         DropdownMenuItem(
                                             text = { Text("Watched") },
                                             leadingIcon = { EsperIcon(EsperGlyph.DONE_ALL, null, Modifier.size(20.dp), EsperColors.Cyan) },
@@ -533,11 +558,13 @@ private fun EpisodeDetailRow(
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp)
             .nasTagged(listOf(entry.file))
+            .esperGlass(RoundedCornerShape(14.dp))
             .combinedClickable(
                 onClick = { onPlay(entry.file) },
                 onLongClick = { menuOpen = true },
             ),
-        color = EsperColors.Surface,
+        color = Color.Transparent,
+        contentColor = EsperColors.Text,
         shape = RoundedCornerShape(14.dp),
     ) {
         Row(
@@ -578,7 +605,7 @@ private fun EpisodeDetailRow(
                 ) {
                     Text("⋮", color = EsperColors.Muted, fontSize = 22.sp)
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                EsperDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
                         text = { Text(if (watched) "Unwatched" else "Watched") },
                         leadingIcon = {
