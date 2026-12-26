@@ -126,6 +126,9 @@ import com.thepsychof.esper.ui.screens.PlayerScreen
 import com.thepsychof.esper.ui.screens.SettingsScreen
 import com.thepsychof.esper.ui.screens.SyncScreen
 import com.thepsychof.esper.ui.screens.WatchPartyScreen
+import com.thepsychof.esper.ui.theme.EsperThemeStore
+import com.thepsychof.esper.ui.theme.esperTopBar
+import com.thepsychof.esper.ui.components.GlitchDownloadIcon
 
 private data class AppDestination(val route: String, val label: String, val icon: EsperGlyph)
 
@@ -178,7 +181,7 @@ private fun MainTab(
         tween(180),
         label = "tabFill",
     )
-    val shape = EsperHudShape
+    val shape = if (EsperThemeStore.legacy && emphasized) CircleShape else EsperHudShape
     Box(
         modifier
             .fillMaxHeight()
@@ -199,7 +202,7 @@ private fun MainTab(
                     height = if (emphasized) 48.dp else 32.dp,
                 )
                 .then(
-                    if (emphasized && selected) {
+                    if (emphasized && selected && !EsperThemeStore.legacy) {
                         Modifier.shadow(14.dp, shape, ambientColor = EsperColors.Cyan, spotColor = EsperColors.Cyan)
                     } else {
                         Modifier
@@ -507,7 +510,7 @@ fun EsperApp(
                         modifier = Modifier
                             .fillMaxWidth(0.6f)
                             .clip(EsperHudShape)
-                            .background(EsperColors.SurfaceHigh)
+                            .background(EsperGlass.NavFill)
                             .border(
                                 1.dp,
                                 EsperGlass.Edge,
@@ -537,11 +540,15 @@ fun EsperApp(
                 .padding(
                     start = innerPadding.calculateStartPadding(LocalLayoutDirection.current),
                     end = innerPadding.calculateEndPadding(LocalLayoutDirection.current),
-                    top = innerPadding.calculateTopPadding(),
-                    bottom = if (onMainRoute) {
-                        WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
+                    top = if (isImmersive || EsperThemeStore.legacy) {
+                        innerPadding.calculateTopPadding()
                     } else {
+                        WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+                    },
+                    bottom = if (isImmersive) {
                         innerPadding.calculateBottomPadding()
+                    } else {
+                        WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
                     },
                 )
                 .consumeWindowInsets(innerPadding),
@@ -736,7 +743,7 @@ private fun MainTopBar(
                 .windowInsetsPadding(
                     WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                 )
-                .padding(horizontal = 16.dp),
+                .esperTopBar(),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -782,7 +789,19 @@ private fun MainTopBar(
                         onClick = onUpdateClick,
                         enabled = updateState.stage != UpdateStage.DOWNLOADING,
                     ) {
-                        if (updateState.stage == UpdateStage.DOWNLOADING) {
+                        if (!EsperThemeStore.legacy) {
+                            GlitchDownloadIcon(
+                                label = when (updateState.stage) {
+                                    UpdateStage.READY -> "Install update"
+                                    UpdateStage.DOWNLOAD_FAILED -> "Retry update download"
+                                    else -> "Download update"
+                                },
+                                progress = (updateState.progress ?: 0) / 100f,
+                                downloading = updateState.stage == UpdateStage.DOWNLOADING,
+                                ready = updateState.stage == UpdateStage.READY,
+                                failed = updateState.stage == UpdateStage.DOWNLOAD_FAILED,
+                            )
+                        } else if (updateState.stage == UpdateStage.DOWNLOADING) {
                             val progress by animateFloatAsState(
                                 targetValue = (updateState.progress ?: 0).coerceIn(0, 100) / 100f,
                                 label = "Update download progress",
@@ -815,7 +834,7 @@ private fun MainTopBar(
                 Box {
                     IconButton(
                         onClick = { expanded = true },
-                        modifier = Modifier.esperGlass(RoundedCornerShape(14.dp)),
+                        modifier = if (EsperThemeStore.legacy) Modifier else Modifier.esperGlass(RoundedCornerShape(14.dp)),
                     ) {
                         EsperIcon(EsperGlyph.MENU, "Open navigation menu", Modifier.size(24.dp), EsperColors.Cyan)
                     }

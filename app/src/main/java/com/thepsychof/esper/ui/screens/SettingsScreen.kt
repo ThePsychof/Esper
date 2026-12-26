@@ -68,6 +68,7 @@ import com.thepsychof.esper.ui.components.EsperGlyph
 import com.thepsychof.esper.ui.components.EsperIcon
 import com.thepsychof.esper.ui.theme.EsperColors
 import com.thepsychof.esper.ui.theme.esperGlass
+import com.thepsychof.esper.ui.theme.EsperThemeStore
 
 private const val DONATION_BTC_ADDRESS = "bc1q8fxtf2a892rsn0jr94zlev7wttfs9mqcp6kan9"
 
@@ -105,7 +106,7 @@ fun SettingsScreen(
     }
 
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = TopBarSpace, bottom = LocalBottomBarSpace.current),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
@@ -116,6 +117,28 @@ fun SettingsScreen(
         Text("Neon Cinema · Dark · Local-first", color = EsperColors.Muted)
         error?.let { StatusMessage(it, isError = true) }
         message?.let { StatusMessage(it, isError = false) }
+
+        SettingsSection(
+            glyph = EsperGlyph.SETTINGS,
+            title = "Theme",
+            summary = if (EsperThemeStore.legacy) "Legacy" else "Cyberpunk",
+            expanded = openSection == "theme",
+            onToggle = { toggle("theme") },
+        ) {
+            listOf("Cyberpunk" to false, "Legacy" to true).forEach { (name, legacy) ->
+                ActionRow(
+                    icon = {
+                        if (EsperThemeStore.legacy == legacy) {
+                            EsperIcon(EsperGlyph.CHECK, "Selected", Modifier.size(20.dp), EsperColors.Cyan)
+                        } else {
+                            Spacer(Modifier.size(20.dp))
+                        }
+                    },
+                    label = name,
+                    onClick = { EsperThemeStore.set(context, legacy) },
+                )
+            }
+        }
 
         SettingsSection(
             glyph = EsperGlyph.LIBRARY,
@@ -153,6 +176,47 @@ fun SettingsScreen(
             BodyText("Esper remembers your audio language and any subtitle file you add. For online subtitle search, add your SubDL key under API keys.")
         }
 
+
+        SettingsSection(
+            glyph = EsperGlyph.SYNC,
+            title = "Sync",
+            summary = "Trakt · FlickList · Simkl · Letterboxd",
+            expanded = openSection == "sync",
+            onToggle = { toggle("sync") },
+        ) {
+            SyncProvidersSection(syncViewModel)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .esperGlass(RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.letterboxd_logo),
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
+                    contentScale = ContentScale.Fit,
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "Letterboxd",
+                    color = EsperColors.Text,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { exportPicker.launch("esper-letterboxd-diary.csv") }) {
+                    Text("Export")
+                }
+            }
+            ActionRow(
+                icon = { RowGlyph(EsperGlyph.SYNC) },
+                label = "Open Sync",
+                onClick = onOpenSync,
+            )
+        }
+
         SettingsSection(
             glyph = EsperGlyph.LOCK,
             title = "API keys",
@@ -164,37 +228,6 @@ fun SettingsScreen(
             BodyText("Movies and shows use Esper's shared TMDB app. No key or account needed. TMDB provides no playback.")
             Text("SubDL", style = MaterialTheme.typography.titleSmall, color = EsperColors.Text)
             SubDlKeyEditor()
-        }
-
-        SettingsSection(
-            glyph = EsperGlyph.SYNC,
-            title = "Sync",
-            summary = "Trakt · FlickList · Simkl",
-            expanded = openSection == "sync",
-            onToggle = { toggle("sync") },
-        ) {
-            SyncProvidersSection(syncViewModel)
-            ActionRow(
-                icon = { RowGlyph(EsperGlyph.SYNC) },
-                label = "Open Sync",
-                onClick = onOpenSync,
-            )
-        }
-
-        SettingsSection(
-            glyph = EsperGlyph.DOWNLOAD,
-            title = "Letterboxd diary",
-            summary = "Local CSV export",
-            expanded = openSection == "letterboxd",
-            onToggle = { toggle("letterboxd") },
-        ) {
-            BodyText("Esper doesn't upload to Letterboxd. Export a CSV and adapt it yourself; it may not match their import format.")
-            ActionRow(
-                icon = { RowGlyph(EsperGlyph.DOWNLOAD) },
-                label = "Export movie diary CSV",
-                onClick = { exportPicker.launch("esper-letterboxd-diary.csv") },
-                description = "Export completed movie diary as CSV",
-            )
         }
 
         SettingsSection(
@@ -319,6 +352,7 @@ fun SettingsScreen(
                 )
             }
         }
+
 
         Text(
             "Optional services run only when you start them.",

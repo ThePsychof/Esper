@@ -188,8 +188,8 @@ fun SyncScreen(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             start = 20.dp,
             end = 20.dp,
-            top = 18.dp,
-            bottom = 24.dp,
+            top = 18.dp + TopBarSpace,
+            bottom = 24.dp + LocalBottomBarSpace.current,
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -812,7 +812,7 @@ private fun SyncErrorsScreen(
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp + TopBarSpace, bottom = 20.dp + LocalBottomBarSpace.current),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {

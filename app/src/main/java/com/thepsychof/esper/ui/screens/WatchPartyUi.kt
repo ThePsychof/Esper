@@ -110,7 +110,7 @@ fun WatchPartyScreen(
 
     Surface(modifier.fillMaxSize(), color = Color.Transparent, contentColor = EsperColors.Text) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).padding(top = TopBarSpace, bottom = LocalBottomBarSpace.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Watch party", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

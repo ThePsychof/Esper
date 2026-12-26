@@ -200,7 +200,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 
 internal val playbackSpeeds = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f)
 
-internal val PlayerGlassFill = Brush.verticalGradient(listOf(Color(0xB3222B4A), Color(0xCC0B1020)))
+internal val PlayerGlassFill: Brush get() = EsperGlass.PlayerFill
 
 internal fun Modifier.playerGlass(shape: Shape): Modifier =
     clip(shape).background(PlayerGlassFill).border(1.dp, EsperGlass.Edge, shape)
@@ -507,6 +507,7 @@ fun PlayerScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val playerSettings by viewModel.playerSettings.collectAsStateWithLifecycle()
     val voiceBoost by viewModel.voiceBoost.collectAsStateWithLifecycle()
+    val volumeBoost by viewModel.volumeBoostEnabled.collectAsStateWithLifecycle()
     val latestState by rememberUpdatedState(state)
     val screenshotScope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -907,10 +908,14 @@ fun PlayerScreen(
             override fun onChange(selfChange: Boolean, uri: Uri?) {
                 if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
                 val volume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                val progress = volume.toFloat() / maxMusicVolume
+                // Boost only exists on top of full system volume.
+                if (volume < maxMusicVolume) viewModel.setVolumeBoostPercent(100)
+                val boost = viewModel.volumeBoostPercent.value
+                val level = if (boost > 100) boost / 100f else volume.toFloat() / maxMusicVolume
+                val scale = if (viewModel.volumeBoostEnabled.value) 2f else 1f
                 gestureFeedback = GestureFeedback(
-                    "Volume ${(progress * 100f).roundToInt()}%",
-                    progress,
+                    "Volume ${(level * 100f).roundToInt()}%",
+                    level / scale,
                     PlayerGesture.VOLUME,
                 )
             }
@@ -1128,9 +1133,13 @@ fun PlayerScreen(
                         val start = down.position
                         dragStartPosition = latestState.positionMs
                         seekTarget = dragStartPosition
-                        dragStartVolume =
-                            audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() /
-                                maxMusicVolume
+                        val systemVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        val boostPercent = viewModel.volumeBoostPercent.value
+                        dragStartVolume = if (systemVolume >= maxMusicVolume && boostPercent > 100) {
+                            boostPercent / 100f
+                        } else {
+                            systemVolume.toFloat() / maxMusicVolume
+                        }
                         dragStartBrightness = currentPlaybackBrightness(activity)
                         dragDistanceY = 0f
                         var dragging = false
@@ -1239,22 +1248,35 @@ fun PlayerScreen(
                                         }
                                         PlayerGesture.VOLUME -> {
                                             dragDistanceY += amount.y
+                                            val maxLevel =
+                                                if (viewModel.volumeBoostEnabled.value) 2f else 1f
                                             val value = (
                                                 dragStartVolume - dragDistanceY / size.height * 1.25f
                                                 )
-                                                .coerceIn(0f, 1f)
+                                                .coerceIn(0f, maxLevel)
                                             audioManager.setStreamVolume(
                                                 AudioManager.STREAM_MUSIC,
-                                                (value * maxMusicVolume).roundToInt(),
+                                                (value.coerceAtMost(1f) * maxMusicVolume).roundToInt(),
                                                 0,
                                             )
                                             val actualVolume =
                                                 audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                            val actualProgress =
+                                            viewModel.setVolumeBoostPercent(
+                                                if (actualVolume >= maxMusicVolume) {
+                                                    (value * 100).roundToInt()
+                                                } else {
+                                                    100
+                                                },
+                                            )
+                                            val boost = viewModel.volumeBoostPercent.value
+                                            val level = if (boost > 100) {
+                                                boost / 100f
+                                            } else {
                                                 actualVolume.toFloat() / maxMusicVolume
+                                            }
                                             gestureFeedback = GestureFeedback(
-                                                "Volume ${(actualProgress * 100).roundToInt()}%",
-                                                actualProgress,
+                                                "Volume ${(level * 100).roundToInt()}%",
+                                                level / maxLevel,
                                                 PlayerGesture.VOLUME,
                                             )
                                         }
@@ -1491,6 +1513,14 @@ fun PlayerScreen(
                 sleepRemainingMs = state.sleepRemainingMs,
                 onCycleLoop = viewModel::cycleLoop,
                 onOpenSleep = { showSleepDialog = true },
+                volumeBoost = volumeBoost,
+                onToggleVolumeBoost = {
+                    viewModel.setVolumeBoostEnabled(!volumeBoost)
+                    gestureFeedback = GestureFeedback(
+                        if (volumeBoost) "Volume boost off" else "Swipe up past 100%",
+                    )
+                    markInteraction()
+                },
                 partyActive = partyState.role != PartySession.Role.NONE,
                 onOpenParty = { showPartyDialog = true },
                 castActive = tvOnlyMode,
@@ -2339,8 +2369,14 @@ private fun GestureLevelMeter(
     glyph: EsperGlyph,
     title: String?,
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = EsperColors.Text, style = MaterialTheme.typography.labelMedium)
+    Column(Modifier.width(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            label,
+            color = EsperColors.Text,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            softWrap = false,
+        )
         Box(
             Modifier
                 .padding(vertical = 6.dp)
@@ -2353,7 +2389,7 @@ private fun GestureLevelMeter(
                 Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(value)
-                    .background(Brush.verticalGradient(listOf(EsperColors.Cyan, EsperColors.Violet))),
+                    .background(Brush.verticalGradient(listOf(EsperColors.Cyan, EsperGlass.MeterEnd))),
             )
         }
         EsperIcon(glyph, title, Modifier.size(22.dp), EsperColors.Text)
@@ -2434,6 +2470,8 @@ private fun PlayerControlsOverlay(
     sleepRemainingMs: Long?,
     onCycleLoop: () -> Unit,
     onOpenSleep: () -> Unit,
+    volumeBoost: Boolean,
+    onToggleVolumeBoost: () -> Unit,
 ) {
     val remaining = (duration - statePosition).coerceAtLeast(0)
     val currentQueueIndex = playbackQueue.indexOfFirst { it.mediaFile.id == currentMediaFileId }
@@ -2679,6 +2717,8 @@ private fun PlayerControlsOverlay(
                 onSleep = { onMoreDismiss(); onOpenSleep(); onMoreInteraction() },
                 onInfo = { onMoreDismiss(); onOpenInfo(); onMoreInteraction() },
                 onSettings = { onMoreDismiss(); onOpenSettings(); onMoreInteraction() },
+                volumeBoost = volumeBoost,
+                onToggleVolumeBoost = { onMoreDismiss(); onToggleVolumeBoost(); onMoreInteraction() },
                 onToggleWatched = {
                     onSetWatchState(
                         if (watchState == WatchState.FINISHED) WatchState.NONE else WatchState.FINISHED,
@@ -2897,7 +2937,7 @@ private fun PlayerTimeline(
             if (fraction > 0f) {
                 drawLine(
                     brush = Brush.horizontalGradient(
-                        listOf(EsperColors.Violet, EsperColors.Cyan),
+                        listOf(EsperGlass.TrackStart, EsperColors.Cyan),
                         startX = startX,
                         endX = progressX.coerceAtLeast(startX + 1f),
                     ),
@@ -2918,7 +2958,7 @@ private fun PlayerTimeline(
                 }
             }
             drawCircle(
-                color = EsperColors.Cyan.copy(alpha = 0.28f),
+                color = EsperGlass.ThumbGlow,
                 radius = thumbRadius.toPx() * 2f,
                 center = Offset(progressX, centerY),
             )

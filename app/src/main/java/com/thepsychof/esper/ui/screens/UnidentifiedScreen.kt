@@ -70,7 +70,7 @@ fun UnidentifiedScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp + TopBarSpace, bottom = 24.dp + LocalBottomBarSpace.current),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {

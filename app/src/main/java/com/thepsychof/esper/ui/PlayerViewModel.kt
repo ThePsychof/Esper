@@ -117,6 +117,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _voiceBoost = MutableStateFlow(memory.getBoolean("voice_boost", false))
     val voiceBoost: StateFlow<Boolean> = _voiceBoost.asStateFlow()
     private var voiceEqualizer: android.media.audiofx.Equalizer? = null
+    private val _volumeBoostEnabled = MutableStateFlow(false)
+    val volumeBoostEnabled: StateFlow<Boolean> = _volumeBoostEnabled.asStateFlow()
+    private val _volumeBoostPercent = MutableStateFlow(100)
+    val volumeBoostPercent: StateFlow<Int> = _volumeBoostPercent.asStateFlow()
+    private var loudnessEnhancer: android.media.audiofx.LoudnessEnhancer? = null
     private val playerSettingsRepository = PlayerSettingsRepository(application)
     private val _playerSettings = MutableStateFlow(playerSettingsRepository.read())
     private val dataSourceFactory = EsperDataSourceFactory(application.applicationContext)
@@ -198,7 +203,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        override fun onAudioSessionIdChanged(audioSessionId: Int) = applyVoiceBoost()
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            applyVoiceBoost()
+            // The old enhancer belongs to the old session.
+            loudnessEnhancer?.release()
+            loudnessEnhancer = null
+            applyVolumeBoost()
+        }
 
         override fun onTracksChanged(tracks: Tracks) {
             refreshTrackState()
@@ -627,6 +638,37 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _voiceBoost.value = enabled
         memory.edit().putBoolean("voice_boost", enabled).apply()
         applyVoiceBoost()
+    }
+
+    fun setVolumeBoostEnabled(enabled: Boolean) {
+        _volumeBoostEnabled.value = enabled
+        if (!enabled) setVolumeBoostPercent(100)
+    }
+
+    fun setVolumeBoostPercent(percent: Int) {
+        val level = if (_volumeBoostEnabled.value) percent.coerceIn(100, 200) else 100
+        if (level == _volumeBoostPercent.value) return
+        _volumeBoostPercent.value = level
+        applyVolumeBoost()
+    }
+
+    private fun applyVolumeBoost() {
+        val session = player.audioSessionId
+        val level = _volumeBoostPercent.value
+        if (level <= 100 || session == C.AUDIO_SESSION_ID_UNSET) {
+            loudnessEnhancer?.release()
+            loudnessEnhancer = null
+            return
+        }
+        val enhancer = loudnessEnhancer
+            ?: runCatching { android.media.audiofx.LoudnessEnhancer(session) }.getOrNull()
+            ?: return
+        loudnessEnhancer = enhancer
+        runCatching {
+            // Millibels: 200% adds 10 dB.
+            enhancer.setTargetGain((level - 100) * 10)
+            enhancer.enabled = true
+        }
     }
 
     private fun applyVoiceBoost() {
@@ -1129,6 +1171,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         partyBridge.stop()
         player.removeListener(listener)
         voiceEqualizer?.release()
+        loudnessEnhancer?.release()
         decoderManager.detach()
         player.release()
         synchronized(subtitleCacheFiles) {

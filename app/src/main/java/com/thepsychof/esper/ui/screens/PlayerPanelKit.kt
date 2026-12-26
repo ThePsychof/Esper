@@ -158,9 +158,7 @@ internal fun PlayerPanel(
                 Surface(
                     modifier = panelModifier
                         .clip(shape)
-                        .background(
-                            Brush.verticalGradient(listOf(Color(0xF01B2342), Color(0xF50C1123))),
-                        )
+                        .background(EsperGlass.PanelFill)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -285,7 +283,7 @@ internal fun PanelCard(modifier: Modifier = Modifier, content: @Composable Colum
     Column(
         modifier
             .fillMaxWidth()
-            .esperGlass(RoundedCornerShape(18.dp))
+            .esperGlass(RoundedCornerShape(18.dp), EsperColors.SurfaceHigh)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
@@ -300,7 +298,7 @@ internal fun PillChoice(label: String, selected: Boolean, onClick: () -> Unit) {
             .background(if (selected) EsperColors.Cyan else EsperColors.Text.copy(alpha = 0.08f))
             .border(
                 1.dp,
-                if (selected) Color.Transparent else EsperColors.Text.copy(alpha = 0.12f),
+                if (selected) Color.Transparent else EsperGlass.Hairline,
                 RoundedCornerShape(50),
             )
             .clickable(onClick = onClick)
@@ -331,7 +329,7 @@ internal fun PanelButton(
             .background(if (accent) EsperColors.Cyan else EsperColors.Text.copy(alpha = 0.08f))
             .border(
                 1.dp,
-                if (accent) Color.Transparent else EsperColors.Text.copy(alpha = 0.12f),
+                if (accent) Color.Transparent else EsperGlass.Hairline,
                 RoundedCornerShape(14.dp),
             )
             .clickable(enabled = enabled, onClick = onClick)
@@ -355,7 +353,7 @@ private fun RoundStepButton(label: String, onClick: () -> Unit) {
             .size(48.dp)
             .clip(CircleShape)
             .background(EsperColors.Text.copy(alpha = 0.1f))
-            .border(1.dp, EsperColors.Text.copy(alpha = 0.12f), CircleShape)
+            .border(1.dp, EsperGlass.Hairline, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Text(label, color = EsperColors.Text, fontSize = 22.sp, fontWeight = FontWeight.Bold) }
@@ -366,7 +364,7 @@ internal fun SegmentedTabs(options: List<String>, selectedIndex: Int, onSelect: 
     Row(
         Modifier
             .fillMaxWidth()
-            .esperGlass(RoundedCornerShape(14.dp))
+            .esperGlass(RoundedCornerShape(14.dp), EsperColors.SurfaceHigh)
             .padding(4.dp),
     ) {
         options.forEachIndexed { index, label ->
@@ -794,7 +792,7 @@ private fun FramePad(
             .aspectRatio(16f / 9f)
             .clip(RoundedCornerShape(16.dp))
             .background(Color.Black)
-            .border(1.dp, EsperColors.Text.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+            .border(1.dp, EsperGlass.Hairline, RoundedCornerShape(16.dp))
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragEnd = { commitNow() },
@@ -810,7 +808,7 @@ private fun FramePad(
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val guide = EsperColors.Text.copy(alpha = 0.12f)
+            val guide = EsperGlass.Hairline
             drawLine(guide, Offset(size.width / 2f, 0f), Offset(size.width / 2f, size.height), 1.dp.toPx())
             drawLine(guide, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), 1.dp.toPx())
             val z = zoom.coerceIn(0.5f, 3f)
@@ -858,6 +856,8 @@ internal fun ToolsPanel(
     onSettings: () -> Unit,
     onToggleWatched: () -> Unit,
     onDismiss: () -> Unit,
+    volumeBoost: Boolean,
+    onToggleVolumeBoost: () -> Unit,
 ) {
     val loopSet = !loopLabel.contains("set start")
     val entries = buildList {
@@ -878,6 +878,14 @@ internal fun ToolsPanel(
                 sleepRemainingMs != null,
                 onSleep,
             ) { tint -> Text("zZ", color = tint, fontWeight = FontWeight.Bold, fontSize = 14.sp) },
+        )
+        add(
+            ToolEntry(
+                "Volume boost",
+                if (volumeBoost) "On · up to 200%" else "Off",
+                volumeBoost,
+                onToggleVolumeBoost,
+            ) { tint -> EsperIcon(EsperGlyph.VOLUME, null, Modifier.size(20.dp), tint) },
         )
         add(
             ToolEntry("Info", "Details about this file", false, onInfo) { tint ->

@@ -149,7 +149,7 @@ fun LibraryScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 20.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp + TopBarSpace, bottom = 20.dp + LocalBottomBarSpace.current),
         ) {
             item {
                 Text("Library", style = MaterialTheme.typography.headlineMedium)

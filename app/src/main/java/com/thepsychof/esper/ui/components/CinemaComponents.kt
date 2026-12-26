@@ -285,8 +285,8 @@ fun PosterCard(
                 Surface(
                     modifier = Modifier.padding(8.dp),
                     color = EsperColors.Background.copy(alpha = 0.78f),
-                    shape = androidx.compose.foundation.shape.CutCornerShape(6.dp),
-                    border = BorderStroke(1.dp, EsperColors.Cyan.copy(alpha = 0.6f)),
+                    shape = EsperGlass.BadgeShape,
+                    border = BorderStroke(1.dp, EsperGlass.BadgeEdge),
                 ) {
                 Box(Modifier.padding(5.dp).size(18.dp), contentAlignment = Alignment.Center) {
                     EsperIcon(EsperGlyph.CHECK, "Watched", Modifier.fillMaxSize(), EsperColors.Cyan)
@@ -425,13 +425,13 @@ fun ContentHeading(title: String, modifier: Modifier = Modifier, trailing: Strin
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .width(4.dp)
+                    .width(EsperGlass.MarkerWidth)
                     .height(18.dp)
                     .background(Brush.verticalGradient(listOf(EsperColors.Magenta, EsperColors.Cyan))),
             )
             Text(
                 title,
-                modifier = Modifier.padding(start = 10.dp),
+                modifier = Modifier.padding(start = EsperGlass.MarkerGap),
                 style = MaterialTheme.typography.titleLarge,
                 color = EsperColors.Text,
                 fontWeight = FontWeight.SemiBold,
@@ -464,7 +464,7 @@ fun NeonPullToRefreshBox(
                 isRefreshing = isRefreshing,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 8.dp),
+                    .padding(top = 8.dp + com.thepsychof.esper.ui.screens.TopBarSpace),
                 color = if (warning) Color(0xFFFFC107) else EsperColors.Cyan,
                 containerColor = EsperColors.SurfaceHigh,
             )
@@ -599,12 +599,8 @@ fun SearchHeader(
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                shape = EsperHudShape,
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = EsperColors.Cyan,
-                    unfocusedBorderColor = EsperColors.Violet.copy(alpha = 0.6f),
-                    cursorColor = EsperColors.Magenta,
-                ),
+                shape = EsperGlass.FieldShape,
+                colors = com.thepsychof.esper.ui.theme.esperFieldColors(),
             )
             LaunchedEffect(Unit) {
                 if (wantFocus) {

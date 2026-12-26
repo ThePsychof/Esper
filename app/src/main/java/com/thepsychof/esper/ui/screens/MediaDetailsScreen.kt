@@ -204,7 +204,7 @@ fun MediaDetailsScreen(
             ?.let { viewModel.choose(entry, it) }
     }
 
-    LazyColumn(modifier.fillMaxSize()) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalBottomBarSpace.current)) {
         item {
             Box(Modifier.fillMaxWidth().height(detailsArtworkHeight)) {
                 ArtworkImage(

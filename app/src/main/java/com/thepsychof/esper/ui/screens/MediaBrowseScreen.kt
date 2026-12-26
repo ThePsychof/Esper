@@ -82,7 +82,11 @@ import androidx.compose.material3.TextButton
 
 enum class BrowseSection { HOME, MOVIES, SHOWS, UNKNOWN }
 
-internal val LocalBottomBarSpace = androidx.compose.runtime.compositionLocalOf { 0.dp }
+internal val LocalBottomBarSpace = androidx.compose.runtime.compositionLocalOf { 74.dp }
+
+/** Height of the floating cyberpunk top bar; legacy keeps content below its bar. */
+internal val TopBarSpace: androidx.compose.ui.unit.Dp
+    get() = if (com.thepsychof.esper.ui.theme.EsperThemeStore.legacy) 0.dp else 68.dp
 
 private enum class MovieSort(val label: String) {
     RECENTLY_ADDED("Recently added"),
@@ -193,7 +197,7 @@ private fun HomeCinemaScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 28.dp + LocalBottomBarSpace.current),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp + TopBarSpace, bottom = 28.dp + LocalBottomBarSpace.current),
         ) {
         item {
             Row(
@@ -393,7 +397,7 @@ private fun MovieBrowseScreen(
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 142.dp),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp + LocalBottomBarSpace.current),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp + TopBarSpace, bottom = 24.dp + LocalBottomBarSpace.current),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -505,7 +509,7 @@ private fun ShowBrowseScreen(
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 142.dp),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp + LocalBottomBarSpace.current),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp + TopBarSpace, bottom = 24.dp + LocalBottomBarSpace.current),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -604,7 +608,7 @@ private fun UnknownBrowseScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(20.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp + TopBarSpace, bottom = 20.dp + LocalBottomBarSpace.current),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
         item {
