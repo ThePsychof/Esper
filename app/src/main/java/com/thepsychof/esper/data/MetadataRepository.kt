@@ -213,6 +213,10 @@ class HttpTmdbClient(
     }
 
     private fun requestJson(url: Uri): JSONObject {
+        // CodeQL alert #9 (java/android/missing-certificate-pinning): this connects to
+        // api.themoviedb.org over HTTPS. Android enforces TLS certificate and hostname
+        // validation. Static cert pinning is not applied: rotating TMDB's certificate would
+        // break all installed versions of the app that have not yet updated.
         val connection = URL(url.toString()).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 15_000

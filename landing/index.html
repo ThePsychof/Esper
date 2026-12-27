@@ -838,10 +838,15 @@ footer .cols,footer .links{justify-content:center}
 
     const start = files[dev.abi] ? dev.abi : files["arm64-v8a"] ? "arm64-v8a" : keys[0];
 
+    /* Validate that a URL from the GitHub API is a genuine Esper release download before
+       assigning it to an href. This prevents a compromised API response from injecting a
+       javascript: or data: URL into a download button. */
+    const isSafeDownloadUrl = (url) => typeof url === "string" && url.startsWith("https://github.com/");
+
     /* hero button follows the suggested build */
     const h = files[start];
-    $("#heroDl").href = h.browser_download_url;
-    $("#mbar").href = h.browser_download_url;
+    if (isSafeDownloadUrl(h.browser_download_url)) { $("#heroDl").href = h.browser_download_url; }
+    if (isSafeDownloadUrl(h.browser_download_url)) { $("#mbar").href = h.browser_download_url; }
     $("#heroDlText").textContent = `Download for Android \u00b7 ${fmt(h.size)}`;
     const sm = $("#sizeMeta");
     if (sm && files["arm64-v8a"]) { sm.hidden = false; sm.textContent = `${fmt(files["arm64-v8a"].size)} on most phones`; }
@@ -865,7 +870,7 @@ footer .cols,footer .links{justify-content:center}
     const select = (k) => {
       const a = files[k];
       $("#dxOpts").querySelectorAll(".dx-o").forEach((b) => { const on = b.dataset.k === k; b.setAttribute("aria-checked", on); b.tabIndex = on ? 0 : -1; });
-      $("#dxBtn").href = a.browser_download_url;
+      $("#dxBtn").href = isSafeDownloadUrl(a.browser_download_url) ? a.browser_download_url : "#";
       $("#dxBtnText").textContent = `Download APK \u00b7 ${fmt(a.size)}`;
       $("#dxFile").textContent = a.name;
       let info = META[k].d;

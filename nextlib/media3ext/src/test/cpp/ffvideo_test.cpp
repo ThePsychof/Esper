@@ -77,8 +77,12 @@ static AVFrame *MakeFrame(int width = 128, int height = 64, AVPixelFormat format
 static void Fill(AVFrame *frame, int y, int u, int v) {
     const int values[] = {y, u, v};
     for (int plane = 0; plane < 3; plane++) {
-        memset(frame->data[plane], values[plane], frame->linesize[plane] *
-                (plane == 0 ? frame->height : frame->height / 2));
+        // Widen to size_t before multiplying to prevent int overflow being
+        // silently sign-extended when the result is passed to memset.
+        const size_t rows = static_cast<size_t>(
+                plane == 0 ? frame->height : frame->height / 2);
+        memset(frame->data[plane], values[plane],
+               static_cast<size_t>(frame->linesize[plane]) * rows);
     }
 }
 

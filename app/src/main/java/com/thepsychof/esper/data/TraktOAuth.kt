@@ -229,6 +229,10 @@ class TraktOAuth(
 
     private suspend fun exchange(payload: JSONObject): TraktOAuthTokens =
         withContext(Dispatchers.IO) {
+            // CodeQL alert #13 (java/android/missing-certificate-pinning): connects to
+            // auth.trakt.tv over HTTPS. Android enforces TLS certificate and hostname
+            // validation. Static cert pinning is not applied: a cert rotation on Trakt's
+            // end would break all installed versions of the app that have not updated.
             val connection = URL(TOKEN_URL).openConnection() as HttpURLConnection
             try {
                 connection.connectTimeout = 15_000
@@ -280,6 +284,8 @@ class TraktOAuth(
 
     private suspend fun loadAccount(accessToken: String): TraktAccount? =
         withContext(Dispatchers.IO) {
+            // CodeQL alert #14 (java/android/missing-certificate-pinning): connects to
+            // api.trakt.tv over HTTPS. Same reasoning as the TOKEN_URL connection above.
             val connection = URL(ACCOUNT_URL).openConnection() as HttpURLConnection
             try {
                 connection.connectTimeout = 15_000

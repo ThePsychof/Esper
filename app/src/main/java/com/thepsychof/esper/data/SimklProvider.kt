@@ -467,6 +467,8 @@ class SimklProvider(
     }
 
     private companion object {
+        // Public OAuth client ID: Simkl's mobile authorization flow uses no client_secret.
+        // Sharing this value is intentional and expected for a public mobile client.
         const val CLIENT_ID = "38be12ccfe8c742da999fcd412972bac72fde1bb36abc8f30f208775151563f9"
         const val SITE = "https://simkl.com"
         const val ISSUER = "https://simkl.com"

@@ -527,6 +527,13 @@ private class FtpFs(
 
 // ---------------------------------------------------------------- HTTP (WebDAV and DLNA)
 
+// CodeQL alerts #10 and #11 (java/android/missing-certificate-pinning): these connections go
+// to user-configured LAN hosts (NAS devices, media servers) whose addresses and certificates
+// are not known at build time. Static certificate pinning is architecturally impossible here.
+// Security is handled by the NasTrust / lanHttpClient infrastructure, which implements
+// certificate pinning for user-added self-signed certificates and enforces TLS for HTTPS
+// connections. HTTP connections are intentional for local-network devices that do not have
+// valid certificates (plain WebDAV/DLNA over LAN).
 internal fun lanHttpClient(context: Context, host: String): OkHttpClient {
     val trust = pinnedTrust(context, host, false)
     val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }

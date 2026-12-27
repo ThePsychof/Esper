@@ -397,6 +397,10 @@ class TraktHistorySync(
             body: String,
         ): TraktHistoryWriteResult =
             withContext(Dispatchers.IO) {
+                // CodeQL alert #15 (java/android/missing-certificate-pinning): connects to
+                // api.trakt.tv over HTTPS. Android enforces TLS certificate and hostname
+                // validation. Static cert pinning is not applied for the same reasons as
+                // other Trakt connections: a cert rotation would break installed app versions.
                 val connection = URL("https://api.trakt.tv/sync/history").openConnection() as HttpURLConnection
                 try {
                     configureApiRequest(connection, clientId, accessToken)
@@ -442,6 +446,8 @@ class TraktHistorySync(
                     .appendQueryParameter("start_at", startAt)
                     .appendQueryParameter("end_at", endAt)
                     .build()
+                // CodeQL alert #17 (java/android/missing-certificate-pinning): connects to
+                // api.trakt.tv over HTTPS. Same reasoning as other Trakt connections.
                 val connection = URL(uri.toString()).openConnection() as HttpURLConnection
                 val historyPage = try {
                     configureApiRequest(connection, clientId, accessToken)

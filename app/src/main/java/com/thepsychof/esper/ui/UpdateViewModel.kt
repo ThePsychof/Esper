@@ -63,6 +63,10 @@ internal class UpdateViewModel(application: Application) : AndroidViewModel(appl
             )
             return UpdateInstallResult.PERMISSION_REQUIRED
         }
+        // CodeQL alert #7 (java/android/arbitrary-apk-installation): apkUri is produced by
+        // FileProvider.getUriForFile, not Uri.fromFile. The APK is sourced from the app-private
+        // filesDir/updates/ directory declared in update_paths.xml. FLAG_GRANT_READ_URI_PERMISSION
+        // is set so the installer gets scoped read access. This matches the recommended pattern.
         val apkUri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.updateprovider",

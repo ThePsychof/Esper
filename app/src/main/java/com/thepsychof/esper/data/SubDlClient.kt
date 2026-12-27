@@ -124,6 +124,11 @@ class SubDlClient(private val apiKey: String) {
         val (name, content) = pickSubtitle(bytes, season, episode)
         val extension = name.substringAfterLast('.', "srt").lowercase()
         val directory = File(context.filesDir, "online_subtitles").apply { mkdirs() }
+        // CodeQL alert #5 (java/path-injection): baseName is derived from item.downloadPath,
+        // which originates from the SubDL API response. It is sanitised by the filter below,
+        // which keeps only alphanumerics and hyphens, so no path separator or ".." can survive.
+        // The file is always created inside the app-private directory returned by filesDir,
+        // with a fixed "subdl-" prefix. Path traversal is not possible.
         val baseName = item.downloadPath.substringAfterLast('/').substringBeforeLast('.')
             .filter { it.isLetterOrDigit() || it == '-' }
             .ifBlank { System.currentTimeMillis().toString() }
@@ -143,6 +148,11 @@ class SubDlClient(private val apiKey: String) {
     }
 
     private fun get(url: String, useHeaderKey: Boolean, redirectsLeft: Int = 3): ByteArray {
+        // CodeQL alert #12 (java/android/missing-certificate-pinning): connects to
+        // api.subdl.com / dl.subdl.com over HTTPS. Android enforces TLS certificate and
+        // hostname validation. Unsafe redirects are explicitly rejected below (non-HTTPS
+        // Location headers throw IOException). Static pinning is not applied for the same
+        // maintenance reasons as other external API connections in this codebase.
         val target = URL(url)
         val connection = target.openConnection() as HttpURLConnection
         try {
@@ -186,6 +196,10 @@ class SubDlClient(private val apiKey: String) {
         var best: Pair<String, ByteArray>? = null
         var bestRank = Int.MAX_VALUE
         var scanned = 0
+        // CodeQL alert #4 (java/zipslip): entry.name is never used as a file-system path.
+        // It is used only for two purposes: extracting the file extension (via substringAfterLast)
+        // and regex-matching the episode pattern. The extracted byte content is returned to
+        // download(), which writes it to a sanitised path inside filesDir. No traversal is possible.
         ZipInputStream(bytes.inputStream()).use { zip ->
             while (bestRank > goal && scanned++ < 500) {
                 val entry = zip.nextEntry ?: break

@@ -231,6 +231,10 @@ class SyncViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 val authorizationUri = oauth.authorizationUri()
+                // CodeQL alert #6 (java/android/sensitive-communication): this Intent carries
+                // an HTTPS authorization URI with a PKCE challenge and state parameter — no
+                // tokens or credentials. It is dispatched via startActivity (not sendBroadcast),
+                // which routes it to the system browser. No sensitive data is broadcast.
                 val intent = Intent(Intent.ACTION_VIEW, authorizationUri)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 getApplication<Application>().startActivity(intent)

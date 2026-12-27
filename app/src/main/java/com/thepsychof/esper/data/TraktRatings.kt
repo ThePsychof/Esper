@@ -225,6 +225,8 @@ object TraktRatingSync {
 
     private suspend fun post(clientId: String, accessToken: String, path: String, body: String) =
         withContext(Dispatchers.IO) {
+            // CodeQL alert #16 (java/android/missing-certificate-pinning): connects to
+            // api.trakt.tv over HTTPS. Same reasoning as other Trakt connections.
             val connection = URL("https://api.trakt.tv/$path").openConnection() as HttpURLConnection
             try {
                 connection.connectTimeout = 15_000
