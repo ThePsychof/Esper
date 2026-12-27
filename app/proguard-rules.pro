@@ -20,3 +20,13 @@
 -dontwarn com.sun.jna.**
 -dontwarn org.newsclub.**
 -dontwarn java.lang.management.**
+
+# Optional Netty 3 integrations that don't exist on Android
+-dontwarn com.google.protobuf.**
+-dontwarn javax.servlet.**
+-dontwarn org.apache.tomcat.jni.**
+-dontwarn org.eclipse.jetty.npn.**
+-dontwarn org.jboss.logging.**
+-dontwarn org.jboss.marshalling.**
+-dontwarn org.osgi.**
+-dontwarn sun.security.**
