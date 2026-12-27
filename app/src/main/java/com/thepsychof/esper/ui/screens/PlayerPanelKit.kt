@@ -833,6 +833,25 @@ private fun FramePad(
 
 // ───────────────────────── Tools ─────────────────────────
 
+/** Which side of the player controls brightness and volume. */
+internal object GestureSides {
+    private val state = androidx.compose.runtime.mutableStateOf(false)
+    val swapped: Boolean get() = state.value
+
+    private fun prefs(context: android.content.Context) =
+        context.getSharedPreferences("player_gestures", android.content.Context.MODE_PRIVATE)
+
+    fun load(context: android.content.Context): Boolean {
+        state.value = prefs(context).getBoolean("swapped", false)
+        return true
+    }
+
+    fun toggle(context: android.content.Context) {
+        state.value = !state.value
+        prefs(context).edit().putBoolean("swapped", state.value).apply()
+    }
+}
+
 private class ToolEntry(
     val title: String,
     val state: String,
@@ -860,6 +879,7 @@ internal fun ToolsPanel(
     onToggleVolumeBoost: () -> Unit,
 ) {
     val loopSet = !loopLabel.contains("set start")
+    val gestureContext = androidx.compose.ui.platform.LocalContext.current
     val entries = buildList {
         add(
             ToolEntry("Frame", "$fitLabel · size & position", false, onFrame) { tint ->
@@ -886,6 +906,14 @@ internal fun ToolsPanel(
                 volumeBoost,
                 onToggleVolumeBoost,
             ) { tint -> EsperIcon(EsperGlyph.VOLUME, null, Modifier.size(20.dp), tint) },
+        )
+        add(
+            ToolEntry(
+                "Swap gestures",
+                if (GestureSides.swapped) "Volume left · brightness right" else "Brightness left · volume right",
+                GestureSides.swapped,
+                { GestureSides.toggle(gestureContext) },
+            ) { tint -> Text("⇄", color = tint, fontWeight = FontWeight.Bold, fontSize = 18.sp) },
         )
         add(
             ToolEntry("Info", "Details about this file", false, onInfo) { tint ->

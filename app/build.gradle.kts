@@ -87,7 +87,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TMDB_API_KEY", "\"$escapedTmdbApiKey\"")
-        // Public OAuth client ID: Trakt uses PKCE for mobile authorization; no client_secret exists.
+        // Public OAuth client ID. Esper uses PKCE, so the app ships no client secret.
         buildConfigField("String", "TRAKT_CLIENT_ID", "\"3izEJIyg67Wk9fDOBmZSJKv7N4MdDg2G9mRPck_rbVw\"")
         buildConfigField("String", "TRAKT_REDIRECT_URI", "\"$escapedTraktRedirectUri\"")
         manifestPlaceholders["traktRedirectHost"] = traktRedirect?.host ?: "missing-trakt-callback.invalid"

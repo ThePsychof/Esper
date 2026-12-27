@@ -841,12 +841,15 @@ footer .cols,footer .links{justify-content:center}
     /* Validate that a URL from the GitHub API is a genuine Esper release download before
        assigning it to an href. This prevents a compromised API response from injecting a
        javascript: or data: URL into a download button. */
-    const isSafeDownloadUrl = (url) => typeof url === "string" && url.startsWith("https://github.com/");
+    const isSafeDownloadUrl = (url) =>
+      typeof url === "string" && url.startsWith("https://github.com/ThePsychof/Esper/releases/download/");
 
     /* hero button follows the suggested build */
     const h = files[start];
-    if (isSafeDownloadUrl(h.browser_download_url)) { $("#heroDl").href = h.browser_download_url; }
-    if (isSafeDownloadUrl(h.browser_download_url)) { $("#mbar").href = h.browser_download_url; }
+    if (isSafeDownloadUrl(h.browser_download_url)) {
+      $("#heroDl").href = h.browser_download_url;
+      $("#mbar").href = h.browser_download_url;
+    }
     $("#heroDlText").textContent = `Download for Android \u00b7 ${fmt(h.size)}`;
     const sm = $("#sizeMeta");
     if (sm && files["arm64-v8a"]) { sm.hidden = false; sm.textContent = `${fmt(files["arm64-v8a"].size)} on most phones`; }

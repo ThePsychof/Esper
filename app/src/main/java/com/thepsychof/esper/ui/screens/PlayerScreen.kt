@@ -597,6 +597,8 @@ fun PlayerScreen(
         mutableIntStateOf(playerSettings.nextEpisodeCountdownSeconds)
     }
     var showRemainingTime by rememberSaveable { mutableStateOf(true) }
+    val sidesContext = LocalContext.current
+    remember { GestureSides.load(sidesContext) }
     val hadKeepScreenOn = remember(activity) {
         activity?.window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
     }
@@ -1171,8 +1173,11 @@ fun PlayerScreen(
                                     val vertical = abs(total.y)
                                     val horizontalSwipe = horizontal >= vertical * 1.15f
                                     val verticalSwipe = vertical >= horizontal * 1.15f
-                                    val leftGestureZone = start.x < size.width * 3f / 7f
-                                    val rightGestureZone = start.x > size.width * 4f / 7f
+                                    val onLeft = start.x < size.width * 3f / 7f
+                                    val onRight = start.x > size.width * 4f / 7f
+                                    // "left" is the brightness zone and "right" the volume zone
+                                    val leftGestureZone = if (GestureSides.swapped) onRight else onLeft
+                                    val rightGestureZone = if (GestureSides.swapped) onLeft else onRight
                                     val verticalGesture = verticalSwipe && !locked &&
                                         (playerSettings.brightnessGesturesEnabled ||
                                             playerSettings.volumeGesturesEnabled)
@@ -2311,8 +2316,8 @@ private fun PlayerGestureOverlay(feedback: GestureFeedback, modifier: Modifier =
                     shape = RoundedCornerShape(16.dp),
                 ) {
                     Row(
-                        Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (!brightness) {
@@ -2379,8 +2384,8 @@ private fun GestureLevelMeter(
         )
         Box(
             Modifier
-                .padding(vertical = 6.dp)
-                .size(width = 14.dp, height = 112.dp)
+                .padding(vertical = 4.dp)
+                .size(width = 5.dp, height = 80.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(EsperColors.SurfaceHigh),
             contentAlignment = Alignment.BottomCenter,
@@ -2392,7 +2397,7 @@ private fun GestureLevelMeter(
                     .background(Brush.verticalGradient(listOf(EsperColors.Cyan, EsperGlass.MeterEnd))),
             )
         }
-        EsperIcon(glyph, title, Modifier.size(22.dp), EsperColors.Text)
+        EsperIcon(glyph, title, Modifier.size(16.dp), EsperColors.Text)
     }
 }
 
@@ -2603,39 +2608,36 @@ private fun PlayerControlsOverlay(
         }
 
         if (ended && nextEpisode != null && !autoAdvanceCancelled) {
-            Surface(
-                modifier = Modifier.align(Alignment.Center).padding(horizontal = 28.dp)
-                    .playerGlass(RoundedCornerShape(18.dp)),
-                color = Color.Transparent,
-                shape = RoundedCornerShape(18.dp),
+            Column(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = if (compact) 112.dp else 136.dp)
+                    .width(240.dp)
+                    .playerGlass(RoundedCornerShape(14.dp))
+                    .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 2.dp),
             ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("Up next", color = EsperColors.Cyan, style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        nextEpisodeLabel ?: nextEpisode.displayName.substringBeforeLast('.'),
-                        color = EsperColors.Text,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Text(
                     if (autoPlayNextEpisode) {
-                        Text(
-                            "Starting in ${nextCountdown.coerceAtLeast(0)}s",
-                            color = EsperColors.Muted,
-                            style = MaterialTheme.typography.labelSmall,
-                        )
+                        "Up next · Starting in ${nextCountdown.coerceAtLeast(0)}s"
+                    } else {
+                        "Up next"
+                    },
+                    color = EsperColors.Cyan,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Text(
+                    nextEpisodeLabel ?: nextEpisode.displayName.substringBeforeLast('.'),
+                    color = EsperColors.Text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(Modifier.align(Alignment.End)) {
+                    TextButton(onClick = onCancelAutoAdvance) {
+                        Text(if (autoPlayNextEpisode) "Cancel" else "Stay here", color = EsperColors.Muted)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { onNext(nextEpisode) }) {
-                            Text(if (autoPlayNextEpisode) "Play now" else "Play next")
-                        }
-                        TextButton(onClick = onCancelAutoAdvance) {
-                            Text(if (autoPlayNextEpisode) "Cancel" else "Stay here")
-                        }
+                    TextButton(onClick = { onNext(nextEpisode) }) {
+                        Text(if (autoPlayNextEpisode) "Play now" else "Play next")
                     }
                 }
             }
