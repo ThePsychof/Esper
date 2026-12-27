@@ -270,7 +270,8 @@ class TraktOAuth(
                 TraktOAuthTokens(
                     accessToken = accessToken,
                     refreshToken = refreshToken,
-                    expiresAt = (createdAt + expiresIn) * 1_000,
+                    expiresAt = (createdAt.coerceIn(0L, 10_000_000_000L) +
+                        expiresIn.coerceAtMost(31_536_000L)) * 1_000,
                 )
             } finally {
                 connection.disconnect()
