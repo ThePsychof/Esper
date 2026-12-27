@@ -36,6 +36,10 @@ suspend fun fetchNasSubtitles(context: Context, videoLink: String): List<NasSubt
         }
         val base = videoName.substringBeforeLast('.')
         val found = mutableListOf<NasSubtitle>()
+        val expired = System.currentTimeMillis() - 24 * 60 * 60 * 1_000L
+        context.cacheDir.listFiles()
+            ?.filter { it.name.startsWith("subtitle-") && it.lastModified() < expired }
+            ?.forEach { it.delete() }
         runCatching {
             openRemoteFs(context, video).use { fs ->
                 val folder = video.pathSegments.dropLast(1)

@@ -49,7 +49,8 @@ class FlickListProvider(
         if (userCode.isBlank() || deviceCode.isBlank()) {
             throw FlickListAuthException("FlickList returned an incomplete sign-in response.")
         }
-        val linkPage = json.optString("verification_uri").ifBlank { "https://flicklist.tv/link" }
+        val linkPage = json.optString("verification_uri").takeIf { it.startsWith("https://") }
+            ?: "https://flicklist.tv/link"
         val separator = if ('?' in linkPage) "&" else "?"
         return FlickListDeviceCode(
             userCode = userCode,
@@ -66,11 +67,15 @@ class FlickListProvider(
         val wait = maxOf(code.intervalSeconds, 5) * 1_000L
         while (System.currentTimeMillis() < deadline) {
             delay(wait)
-            val response = post(
-                "$AUTH_BASE/device/token",
-                JSONObject().put("device_code", code.deviceCode).toString(),
-                null,
-            )
+            val response = try {
+                post(
+                    "$AUTH_BASE/device/token",
+                    JSONObject().put("device_code", code.deviceCode).toString(),
+                    null,
+                )
+            } catch (_: IOException) {
+                continue
+            }
             if (response.status == 429) {
                 delay((response.retryAfterSec ?: 30L) * 1_000L)
                 continue

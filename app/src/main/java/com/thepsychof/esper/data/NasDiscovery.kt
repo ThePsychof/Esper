@@ -32,6 +32,8 @@ data class NasFound(
 )
 
 private const val SEARCH_MS = 8_000L
+private const val MAX_DESCRIPTION_BYTES = 512L * 1024
+private const val MAX_DLNA_DEVICES = 32
 
 private val serviceTypes = mapOf(
     "_smb._tcp" to NasProtocol.SMB,
@@ -121,12 +123,19 @@ private fun ProducerScope<NasFound>.discoverDlna(context: Context) {
             val location = String(packet.data, 0, packet.length).lineSequence()
                 .firstOrNull { it.startsWith("location:", ignoreCase = true) }
                 ?.substringAfter(':')?.trim() ?: continue
-            if (!location.startsWith("http://") || !seen.add(location)) continue
+            if (!location.startsWith("http://")) continue
+            val url = Uri.parse(location)
+            // A device may only describe itself, not send Esper to some other address.
+            if (url.host != packet.address.hostAddress) continue
+            if (seen.size >= MAX_DLNA_DEVICES || !seen.add(location)) continue
             runCatching {
-                val url = Uri.parse(location)
                 val request = Request.Builder().url(location).build()
                 val xml = lanHttpClient(context, url.host.orEmpty()).newCall(request)
-                    .execute().use { it.body.string() }
+                    .execute().use {
+                        val source = it.body.source()
+                        check(!source.request(MAX_DESCRIPTION_BYTES + 1)) { "Description is too large." }
+                        source.readUtf8()
+                    }
                 val name = parseXml(xml).text("friendlyName") ?: url.host.orEmpty()
                 val description = url.encodedPath.orEmpty() +
                     (url.encodedQuery?.let { "?$it" } ?: "")

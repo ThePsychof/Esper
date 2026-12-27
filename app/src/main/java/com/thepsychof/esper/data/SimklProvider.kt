@@ -4,6 +4,8 @@ import android.net.Uri
 import android.util.Base64
 import com.thepsychof.esper.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -185,7 +187,10 @@ class SimklProvider(
         database.preferenceDao().upsert(Preference(EXPIRY_KEY, expiresAt.toString(), System.currentTimeMillis()))
     }
 
-    private suspend fun validAccessToken(forceRefresh: Boolean = false): String {
+    private suspend fun validAccessToken(forceRefresh: Boolean = false): String =
+        refreshLock.withLock { currentAccessToken(forceRefresh) }
+
+    private suspend fun currentAccessToken(forceRefresh: Boolean): String {
         val access = settings.getSecret(ACCESS_KEY)
             ?: throw ProviderAuthException(name, "Connect Simkl before syncing.")
         val expiry = database.preferenceDao().get(EXPIRY_KEY)?.value?.toLongOrNull() ?: 0L
@@ -472,6 +477,7 @@ class SimklProvider(
         const val ACCESS_KEY = "secret.simkl.access_token"
         const val REFRESH_KEY = "secret.simkl.refresh_token"
         const val EXPIRY_KEY = "sync.simkl.token_expiry"
+        val refreshLock = Mutex()
         val COMMON = "client_id=$CLIENT_ID&app-name=esper&app-version=" +
             URLEncoder.encode(BuildConfig.VERSION_NAME, "UTF-8")
     }

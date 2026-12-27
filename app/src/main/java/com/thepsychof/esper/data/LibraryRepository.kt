@@ -186,13 +186,14 @@ class LibraryRepository(
             .getSharedPreferences("esper_player_settings", Context.MODE_PRIVATE)
             .edit()
         val subtitleDirectory = File(appContext.filesDir, "online_subtitles")
+        val downloads = subtitleDirectory.listFiles().orEmpty()
+            .filter { it.name.startsWith("subdl-") }
+            .groupBy { it.name.removePrefix("subdl-").substringBefore('-') }
         files.forEach { file ->
             memoryEditor.remove("subtitle:${file.contentUri}")
             settingsEditor.remove("subtitle_delay_media_${file.id}")
             subtitleDelayPreferenceKey(null, file.contentUri)?.let(settingsEditor::remove)
-            subtitleDirectory.listFiles()
-                ?.filter { it.name.startsWith("subdl-${file.id}-") }
-                ?.forEach { it.delete() }
+            downloads[file.id.toString()]?.forEach { it.delete() }
         }
         memoryEditor.apply()
         settingsEditor.apply()

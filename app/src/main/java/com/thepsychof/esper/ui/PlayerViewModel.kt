@@ -313,33 +313,37 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             subtitleDelayMs = playerSettingsRepository.readSubtitleDelayForTitle(fileId, uri),
         )
         viewModelScope.launch {
+            // Only what playback itself needs is loaded before prepare.
             val saved = fileId?.let { repository.status(it) }
+            val episodeInfo = fileId?.let { repository.episodeInfo(it) }
+            if (currentUri != uri) return@launch
+            val resumeAt = saved?.takeIf { !it.isWatched && it.positionMs > 0 }?.positionMs
+            _state.value = _state.value.copy(
+                status = saved,
+                episodeInfo = episodeInfo,
+                resumedFromMs = resumeAt,
+            )
+            setMediaSource(uri, resumeAt)
+            applySubtitlePreference()
+            player.prepare()
+            player.setPlaybackSpeed(_playerSettings.value.defaultSpeed)
+            memory.getFloat("title:${titleKey()}:speed", 0f).takeIf { it > 0f }?.let { player.setPlaybackSpeed(it) }
+            player.playWhenReady = true
+            refresh()
+
             val previousEpisode = fileId?.let { repository.previousEpisode(it) }
             val nextEpisode = fileId?.let { repository.nextEpisode(it) }
             val playbackQueue = fileId?.let { repository.playbackQueue(it) }.orEmpty()
             val mediaFile = fileId?.let { repository.mediaFile(it) }
-            val episodeInfo = fileId?.let { repository.episodeInfo(it) }
             val mediaTitle = fileId?.let { repository.mediaTitle(it) }
+            if (currentUri != uri) return@launch
             _state.value = _state.value.copy(
-                status = saved,
                 previousEpisode = previousEpisode,
                 nextEpisode = nextEpisode,
                 playbackQueue = playbackQueue,
                 mediaFile = mediaFile,
                 mediaTitle = mediaTitle,
-                episodeInfo = episodeInfo,
             )
-            setMediaSource(uri)
-            applySubtitlePreference()
-            player.prepare()
-            player.setPlaybackSpeed(_playerSettings.value.defaultSpeed)
-            if (saved != null && !saved.isWatched && saved.positionMs > 0) {
-                player.seekTo(saved.positionMs)
-                _state.value = _state.value.copy(resumedFromMs = saved.positionMs)
-            }
-            memory.getFloat("title:${titleKey()}:speed", 0f).takeIf { it > 0f }?.let { player.setPlaybackSpeed(it) }
-            player.playWhenReady = true
-            refresh()
             restoreSubtitle(uri)
             loadNasSubtitles(uri)
         }
@@ -1121,7 +1125,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         updateExternalSubtitleText()
         externalSubtitleUpdateJob = viewModelScope.launch {
             while (selectedExternalSubtitle === subtitle) {
-                delay(50)
+                delay(if (player.isPlaying) 50L else 250L)
                 updateExternalSubtitleText()
             }
         }

@@ -63,7 +63,11 @@ val taggedVersion = if (releaseTag?.startsWith("v") == true) {
 
 android {
     namespace = "com.thepsychof.esper"
-    compileSdk = 36
+    compileSdk {
+    version = release(37) {
+        minorApiLevel = 1
+    }
+}
 
     splits {
         abi {
@@ -126,6 +130,12 @@ android {
     buildTypes {
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }
@@ -176,11 +186,11 @@ dependencies {
     implementation("io.github.anilbeesetti:nextlib-media3ext:${libs.versions.media3.get()}-0.19.0")
     implementation("androidx.media3:media3-exoplayer-hls:${libs.versions.media3.get()}")
     implementation("androidx.media3:media3-exoplayer-dash:${libs.versions.media3.get()}")
-    implementation("com.hierynomus:smbj:0.14.0")
+    implementation("com.hierynomus:smbj:0.15.0")
     implementation("com.emc.ecs:nfs-client:1.1.0")
-    implementation("com.github.mwiede:jsch:2.28.2")
+    implementation("com.github.mwiede:jsch:2.28.9")
     implementation("commons-net:commons-net:3.13.0")
-    implementation("com.squareup.okhttp3:okhttp:5.3.2")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.core)

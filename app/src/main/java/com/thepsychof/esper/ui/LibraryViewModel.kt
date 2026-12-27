@@ -12,6 +12,8 @@ import com.thepsychof.esper.data.ManualMediaIdentification
 import com.thepsychof.esper.data.MediaFile
 import com.thepsychof.esper.data.MetadataRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,8 +38,11 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val browseRepository = BrowseRepository(database)
     private val metadataRepository = MetadataRepository(database)
     val folders = repository.folders
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val mediaFiles = repository.mediaFiles
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val entries = browseRepository.observeEntries()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()

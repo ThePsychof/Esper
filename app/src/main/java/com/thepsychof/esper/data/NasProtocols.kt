@@ -30,6 +30,7 @@ import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.apache.commons.net.ftp.FTP
 import org.apache.commons.net.ftp.FTPClient
 import org.apache.commons.net.ftp.FTPSClient
@@ -160,8 +161,14 @@ internal class NasTrust(context: Context) {
         return known == null || known == print
     }
 
+    fun rememberValidCertificate(host: String) {
+        if (!hasValidCertificate(host)) prefs.edit().putBoolean("ca:$host", true).apply()
+    }
+
+    fun hasValidCertificate(host: String): Boolean = prefs.getBoolean("ca:$host", false)
+
     fun forget(host: String) {
-        prefs.edit().remove("ssh:$host").remove("tls:$host").apply()
+        prefs.edit().remove("ssh:$host").remove("tls:$host").remove("ca:$host").apply()
     }
 }
 
@@ -174,8 +181,17 @@ private fun pinnedTrust(context: Context, host: String, alwaysPin: Boolean): X50
             system.checkClientTrusted(chain, authType)
 
         override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-            if (!alwaysPin && runCatching { system.checkServerTrusted(chain, authType) }.isSuccess) return
-            if (!NasTrust(context).matches("tls:$host", chain[0].encoded)) {
+            val trust = NasTrust(context)
+            if (!alwaysPin) {
+                if (runCatching { system.checkServerTrusted(chain, authType) }.isSuccess) {
+                    trust.rememberValidCertificate(host)
+                    return
+                }
+                if (trust.hasValidCertificate(host) && !trust.isPinned("tls:$host", chain[0].encoded)) {
+                    throw CertificateException("IDENTITY_CHANGED")
+                }
+            }
+            if (!trust.matches("tls:$host", chain[0].encoded)) {
                 throw CertificateException("IDENTITY_CHANGED")
             }
         }
@@ -449,7 +465,12 @@ private class FtpFs(
         return ftp
     }
 
-    private fun path(segments: List<String>) = "/" + segments.joinToString("/")
+    private fun path(segments: List<String>): String {
+        if (segments.any { segment -> segment.any { it == '\r' || it == '\n' || it == '\u0000' } }) {
+            throw IOException("Invalid file name")
+        }
+        return "/" + segments.joinToString("/")
+    }
 
     override fun list(path: List<String>): List<RemoteEntry> {
         if (!client.changeWorkingDirectory(path(path))) throw IOException("Folder not found")
@@ -569,7 +590,15 @@ private class HttpReader(
     }
 }
 
+private const val MAX_XML_BYTES = 8L * 1024 * 1024
+
+private fun Response.boundedText(): String {
+    if (body.source().request(MAX_XML_BYTES + 1)) throw IOException("The server reply is too large")
+    return body.string()
+}
+
 internal fun parseXml(text: String): Element {
+    if (text.contains("<!DOCTYPE", ignoreCase = true)) throw IOException("Unsupported XML")
     val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
     return factory.newDocumentBuilder().parse(text.byteInputStream()).documentElement
 }
@@ -604,7 +633,7 @@ private class DavFs(context: Context, root: Uri, login: Pair<String, String>?) :
             .build()
         val xml = client.newCall(request).execute().use {
             httpCheck(it.code)
-            it.body.string()
+            it.boundedText()
         }
         val own = folder.pathSegments.filter(String::isNotEmpty)
         return parseXml(xml).all("response").mapNotNull { item ->
@@ -640,11 +669,12 @@ private class DlnaFs(context: Context, private val root: Uri) : RemoteFs {
     private val client = lanHttpClient(context, hostOf(root))
 
     private val controlUrl: String by lazy {
-        val location = "http://${root.encodedAuthority}${root.getQueryParameter("d") ?: "/"}"
+        val description = root.getQueryParameter("d")?.takeIf { it.startsWith("/") } ?: "/"
+        val location = "http://${root.encodedAuthority}$description"
         val request = Request.Builder().url(location).build()
         val xml = client.newCall(request).execute().use {
             httpCheck(it.code)
-            it.body.string()
+            it.boundedText()
         }
         val device = parseXml(xml)
         val service = device.all("service")
@@ -671,7 +701,7 @@ private class DlnaFs(context: Context, private val root: Uri) : RemoteFs {
             .build()
         return client.newCall(request).execute().use {
             httpCheck(it.code)
-            parseXml(it.body.string())
+            parseXml(it.boundedText())
         }
     }
 

@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,10 +31,13 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
+import javax.crypto.Mac
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
@@ -42,7 +46,9 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * Serverless watch party over the local network. The host listens on a TCP port and
  * advertises the room with Android's built-in service discovery; guests connect directly.
- * Every message is encrypted with a key derived from the room code.
+ * Both sides send a random nonce, and each connection and direction gets its own key
+ * derived from the room code and those nonces. Messages are numbered, so they can't be
+ * replayed, reordered or reflected.
  */
 object PartySession {
     enum class Role { NONE, HOST, GUEST }
@@ -64,10 +70,40 @@ object PartySession {
     data class RemoteState(val at: Long, val playing: Boolean, val force: Boolean, val receivedAt: Long)
     data class Notice(val name: String, val text: String)
 
-    private class Client(val id: String, val socket: Socket, val out: DataOutputStream, val name: String)
+    private class Client(val id: String, val socket: Socket, val name: String) {
+        val outbox = Channel<String>(64)
+    }
+
+    /** One encrypted connection, with a separate key and message counter for each direction. */
+    private class Link(
+        private val input: DataInputStream,
+        private val output: DataOutputStream,
+        private val sendKey: SecretKeySpec,
+        private val receiveKey: SecretKeySpec,
+    ) {
+        private var sent = 0L
+        private var received = 0L
+
+        @Synchronized
+        fun send(text: String) {
+            writeFrame(output, crypt(Cipher.ENCRYPT_MODE, sendKey, sent++, text.toByteArray(Charsets.UTF_8)))
+        }
+
+        /** Only ever called from the connection's single read loop. */
+        fun receive(maxLength: Int = MAX_FRAME): String {
+            val data = readFrame(input, maxLength)
+            return String(crypt(Cipher.DECRYPT_MODE, receiveKey, received++, data), Charsets.UTF_8)
+        }
+    }
+
+    const val CODE_LENGTH = 8
 
     private const val SERVICE_TYPE = "_esperparty._tcp."
     private const val MAX_FRAME = 65_536
+    private const val MAX_HELLO_FRAME = 1_024
+    private const val MAX_CONNECTIONS = 16
+    private const val NONCE_SIZE = 16
+    private const val KEY_ITERATIONS = 100_000
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
     private val _state = MutableStateFlow(UiState())
@@ -86,10 +122,9 @@ object PartySession {
         private set
 
     @Volatile private var scope: CoroutineScope? = null
-    @Volatile private var key: SecretKeySpec? = null
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var guestSocket: Socket? = null
-    @Volatile private var guestOut: DataOutputStream? = null
+    @Volatile private var guestLink: Link? = null
     @Volatile private var hostName = "Host"
     private val clients = ConcurrentHashMap<String, Client>()
     private val random = SecureRandom()
@@ -109,15 +144,22 @@ object PartySession {
     fun startHost(context: Context, roomName: String, displayName: String) {
         leave()
         val app = context.applicationContext
-        val s = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        // Its own thread budget, so party sockets can't starve the rest of the app's IO.
+        val s = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(MAX_CONNECTIONS * 2 + 4))
         scope = s
         _state.value = UiState(role = Role.HOST, connecting = true, roomName = roomName)
         s.launch {
             try {
-                val code = (1..6).map { CODE_ALPHABET[random.nextInt(CODE_ALPHABET.length)] }.joinToString("")
-                key = deriveKey(code)
-                hostName = displayName
+                val code = (1..CODE_LENGTH)
+                    .map { CODE_ALPHABET[random.nextInt(CODE_ALPHABET.length)] }
+                    .joinToString("")
+                val master = deriveKey(code)
                 val server = ServerSocket(0)
+                if (scope !== s) {
+                    server.close()
+                    return@launch
+                }
+                hostName = displayName
                 serverSocket = server
                 _state.value = UiState(
                     role = Role.HOST,
@@ -127,9 +169,21 @@ object PartySession {
                     members = listOf(Member("host", displayName, true)),
                 )
                 registerService(app, roomName, server.localPort)
+                val connections = AtomicInteger()
                 while (isActive) {
                     val socket = server.accept()
-                    launch { handleClient(socket) }
+                    if (connections.incrementAndGet() > MAX_CONNECTIONS) {
+                        connections.decrementAndGet()
+                        runCatching { socket.close() }
+                        continue
+                    }
+                    launch {
+                        try {
+                            handleClient(socket, master, s)
+                        } finally {
+                            connections.decrementAndGet()
+                        }
+                    }
                 }
             } catch (error: Exception) {
                 if (scope === s) fail("Could not start the room: ${error.message ?: "unknown error"}")
@@ -137,31 +191,53 @@ object PartySession {
         }
     }
 
-    private fun handleClient(socket: Socket) {
-        val currentKey = key
-        if (currentKey == null) {
-            runCatching { socket.close() }
-            return
-        }
+    private fun CoroutineScope.handleClient(socket: Socket, master: ByteArray, session: CoroutineScope) {
         var client: Client? = null
+        // soTimeout resets on every byte, so the handshake also needs a hard deadline.
+        val deadline = launch {
+            delay(10_000)
+            runCatching { socket.close() }
+        }
         try {
             socket.tcpNoDelay = true
             socket.soTimeout = 10_000
             val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
             val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
-            val hello = JSONObject(decrypt(currentKey, readFrame(input)))
-            if (hello.optString("t") != "hello") return
+            val hostNonce = newNonce()
+            output.write(hostNonce)
+            output.flush()
+            val guestNonce = ByteArray(NONCE_SIZE)
+            input.readFully(guestNonce)
+            val link = Link(
+                input = input,
+                output = output,
+                sendKey = sessionKey(master, "host", hostNonce, guestNonce),
+                receiveKey = sessionKey(master, "guest", hostNonce, guestNonce),
+            )
+            val hello = JSONObject(link.receive(MAX_HELLO_FRAME))
+            if (hello.optString("t") != "hello" || scope !== session) return
+            deadline.cancel()
             val id = UUID.randomUUID().toString().take(8)
             val name = hello.optString("name").trim().take(24).ifBlank { "Guest" }
-            val created = Client(id, socket, output, name)
+            val created = Client(id, socket, name)
             client = created
-            clients[id] = created
+            launch {
+                try {
+                    for (message in created.outbox) link.send(message)
+                } catch (_: Exception) {
+                    // The guest went away; closing the socket ends the read loop.
+                } finally {
+                    runCatching { socket.close() }
+                }
+            }
             socket.soTimeout = 15_000
+            // Queue the welcome before joining the list, so no broadcast can arrive ahead of it.
             sendTo(created, JSONObject().put("t", "welcome").put("id", id).put("room", _state.value.roomName))
+            clients[id] = created
             publishMembers()
             _guestJoined.tryEmit(Unit)
             while (true) {
-                val message = JSONObject(decrypt(currentKey, readFrame(input)))
+                val message = JSONObject(link.receive())
                 when (message.optString("t")) {
                     "ping" -> sendTo(created, JSONObject().put("t", "pong").put("ts", message.optLong("ts")))
                     "chat" -> message.optString("text").trim().take(500).takeIf { it.isNotEmpty() }
@@ -174,9 +250,10 @@ object PartySession {
         } catch (_: Exception) {
             // Wrong room code, dropped connection, or timeout: the guest is removed below.
         } finally {
+            deadline.cancel()
             client?.let {
-                clients.remove(it.id)
-                publishMembers()
+                it.outbox.close()
+                if (clients.remove(it.id) != null) publishMembers()
             }
             runCatching { socket.close() }
         }
@@ -205,23 +282,23 @@ object PartySession {
     }
 
     private fun sendTo(client: Client, json: JSONObject) {
-        val k = key ?: return
-        try {
-            writeFrame(client.out, encrypt(k, json.toString()))
-        } catch (_: Exception) {
-            runCatching { client.socket.close() }
-        }
+        enqueue(client, json.toString())
     }
 
     private fun broadcast(json: JSONObject) {
-        clients.values.forEach { sendTo(it, json) }
+        val message = json.toString()
+        clients.values.forEach { enqueue(it, message) }
+    }
+
+    /** A guest that falls too far behind is dropped instead of stalling everyone else. */
+    private fun enqueue(client: Client, message: String) {
+        if (client.outbox.trySend(message).isFailure) runCatching { client.socket.close() }
     }
 
     /** Called by the host's player: play, pause and seek all travel as one state message. */
     fun broadcastState(at: Long, playing: Boolean, force: Boolean) {
         if (!isHost() || clients.isEmpty()) return
-        val json = JSONObject().put("t", "state").put("at", at).put("playing", playing).put("force", force)
-        scope?.launch { broadcast(json) }
+        broadcast(JSONObject().put("t", "state").put("at", at).put("playing", playing).put("force", force))
     }
 
     // ---------- Guest ----------
@@ -233,8 +310,8 @@ object PartySession {
         _state.value = UiState(role = Role.GUEST, connecting = true, roomName = host)
         s.launch {
             try {
-                val k = deriveKey(code)
-                key = k
+                val master = deriveKey(code)
+                if (scope !== s) return@launch
                 val socket = Socket()
                 guestSocket = socket
                 socket.connect(InetSocketAddress(host, port), 5_000)
@@ -242,15 +319,27 @@ object PartySession {
                 socket.soTimeout = 8_000
                 val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
                 val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
-                guestOut = output
                 val name = displayName.trim().take(24).ifBlank { "Guest" }
-                writeFrame(output, encrypt(k, JSONObject().put("t", "hello").put("name", name).toString()))
-                val welcome = try {
-                    JSONObject(decrypt(k, readFrame(input)))
+                val link: Link
+                val welcome: JSONObject
+                try {
+                    val hostNonce = ByteArray(NONCE_SIZE)
+                    input.readFully(hostNonce)
+                    val guestNonce = newNonce()
+                    output.write(guestNonce)
+                    link = Link(
+                        input = input,
+                        output = output,
+                        sendKey = sessionKey(master, "guest", hostNonce, guestNonce),
+                        receiveKey = sessionKey(master, "host", hostNonce, guestNonce),
+                    )
+                    link.send(JSONObject().put("t", "hello").put("name", name).toString())
+                    welcome = JSONObject(link.receive())
                 } catch (error: IOException) {
-                    throw IOException("Wrong room code, or the room is closed.")
+                    throw IOException("Wrong room code, the room is closed, or the host has another Esper version.")
                 }
                 if (welcome.optString("t") != "welcome") throw IOException("Unexpected reply from the room.")
+                guestLink = link
                 socket.soTimeout = 15_000
                 _state.update { it.copy(connecting = false, roomName = welcome.optString("room", host)) }
                 launch {
@@ -260,7 +349,7 @@ object PartySession {
                     }
                 }
                 while (isActive) {
-                    handleGuestMessage(JSONObject(decrypt(k, readFrame(input))))
+                    handleGuestMessage(JSONObject(link.receive()))
                 }
             } catch (error: Exception) {
                 if (scope === s) {
@@ -311,10 +400,9 @@ object PartySession {
     }
 
     private fun guestSend(json: JSONObject) {
-        val k = key ?: return
-        val out = guestOut ?: return
+        val link = guestLink ?: return
         try {
-            writeFrame(out, encrypt(k, json.toString()))
+            link.send(json.toString())
         } catch (_: Exception) {
             runCatching { guestSocket?.close() }
         }
@@ -349,10 +437,8 @@ object PartySession {
         serverSocket = null
         val oldGuestSocket = guestSocket
         guestSocket = null
-        val oldOut = guestOut
-        guestOut = null
-        val oldKey = key
-        key = null
+        val oldLink = guestLink
+        guestLink = null
         stopRegistration()
         _state.value = UiState()
         _remote.value = null
@@ -360,11 +446,13 @@ object PartySession {
         if (oldScope == null) return
         // Network writes are not allowed on the main thread, so say goodbye and close elsewhere.
         CoroutineScope(Dispatchers.IO).launch {
-            if (oldKey != null) {
-                val bye = encrypt(oldKey, JSONObject().put("t", "bye").toString())
-                oldClients.forEach { runCatching { writeFrame(it.out, bye) } }
-                oldOut?.let { runCatching { writeFrame(it, bye) } }
+            val bye = JSONObject().put("t", "bye").toString()
+            oldClients.forEach {
+                it.outbox.trySend(bye)
+                it.outbox.close()
             }
+            oldLink?.let { link -> oldScope.launch { runCatching { link.send(bye) } } }
+            delay(500)
             oldClients.forEach { runCatching { it.socket.close() } }
             runCatching { oldServer?.close() }
             runCatching { oldGuestSocket?.close() }
@@ -495,30 +583,42 @@ object PartySession {
         }
     }
 
-    private fun readFrame(input: DataInputStream): ByteArray {
+    private fun readFrame(input: DataInputStream, maxLength: Int): ByteArray {
         val length = input.readInt()
-        if (length < 29 || length > MAX_FRAME) throw IOException("Bad message from the room.")
+        // 16 bytes of authentication tag plus at least "{}".
+        if (length < 18 || length > maxLength) throw IOException("Bad message from the room.")
         val bytes = ByteArray(length)
         input.readFully(bytes)
         return bytes
     }
 
-    private fun deriveKey(code: String): SecretKeySpec {
-        val spec = PBEKeySpec(code.trim().uppercase().toCharArray(), "esper-party-v1".toByteArray(), 20_000, 256)
-        val bytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        return SecretKeySpec(bytes, "AES")
+    private fun newNonce() = ByteArray(NONCE_SIZE).also(random::nextBytes)
+
+    /** Slow on purpose, to make guessing the room code expensive. */
+    private fun deriveKey(code: String): ByteArray {
+        val spec = PBEKeySpec(
+            code.trim().uppercase().toCharArray(),
+            "esper-party-v2".toByteArray(),
+            KEY_ITERATIONS,
+            256,
+        )
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
     }
 
-    private fun encrypt(key: SecretKeySpec, text: String): ByteArray {
-        val iv = ByteArray(12).also(random::nextBytes)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
-        return iv + cipher.doFinal(text.toByteArray(Charsets.UTF_8))
+    private fun sessionKey(master: ByteArray, sender: String, hostNonce: ByteArray, guestNonce: ByteArray): SecretKeySpec {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(master, "HmacSHA256"))
+        mac.update(sender.toByteArray())
+        mac.update(hostNonce)
+        mac.update(guestNonce)
+        return SecretKeySpec(mac.doFinal(), "AES")
     }
 
-    private fun decrypt(key: SecretKeySpec, data: ByteArray): String {
+    /** The counter is the IV. That is safe because every key is used by one sender on one connection. */
+    private fun crypt(mode: Int, key: SecretKeySpec, counter: Long, data: ByteArray): ByteArray {
+        val iv = ByteBuffer.allocate(12).putInt(0).putLong(counter).array()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data.copyOfRange(0, 12)))
-        return String(cipher.doFinal(data, 12, data.size - 12), Charsets.UTF_8)
+        cipher.init(mode, key, GCMParameterSpec(128, iv))
+        return cipher.doFinal(data)
     }
 }

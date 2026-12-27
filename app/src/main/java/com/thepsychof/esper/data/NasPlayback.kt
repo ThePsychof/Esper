@@ -89,6 +89,7 @@ internal class NasFile(private val context: Context, private val uri: Uri) {
 
     fun read(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
         val index = position / BLOCK
+        if (serial != null) dropStale(index)
         val wanted = block(index)
         for (ahead in 1..READ_AHEAD) {
             if ((index + ahead) * BLOCK < size) block(index + ahead)
@@ -97,6 +98,8 @@ internal class NasFile(private val context: Context, private val uri: Uri) {
             wanted.get()
         } catch (e: InterruptedException) {
             throw InterruptedIOException()
+        } catch (e: java.util.concurrent.CancellationException) {
+            return read(position, buffer, offset, length)
         } catch (e: ExecutionException) {
             synchronized(blocks) { if (blocks[index] === wanted) blocks.remove(index) }
             throw IOException("NAS read failed", e.cause)
@@ -105,6 +108,15 @@ internal class NasFile(private val context: Context, private val uri: Uri) {
         val count = minOf(length, data.size - start)
         System.arraycopy(data, start, buffer, offset, count)
         return count
+    }
+
+    /** Drops unfinished blocks from before a seek, so the wanted one isn't queued behind them. */
+    private fun dropStale(index: Long) {
+        synchronized(blocks) {
+            blocks.entries.removeAll { (key, future) ->
+                key !in index..(index + READ_AHEAD) && !future.isDone && future.cancel(false)
+            }
+        }
     }
 
     private fun block(index: Long): Future<ByteArray> = synchronized(blocks) {

@@ -88,8 +88,8 @@ fun LibraryScreen(
     viewModel: LibraryViewModel = viewModel(),
 ) {
     val context = LocalContext.current
-    val folders by viewModel.folders.collectAsStateWithLifecycle(initialValue = emptyList())
-    val files by viewModel.mediaFiles.collectAsStateWithLifecycle(initialValue = emptyList())
+    val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val files by viewModel.mediaFiles.collectAsStateWithLifecycle()
     val entries by viewModel.entries.collectAsStateWithLifecycle()
     val identificationOperations by viewModel.identificationOperations.collectAsStateWithLifecycle()
     val identificationFeedback by viewModel.identificationFeedback.collectAsStateWithLifecycle()
@@ -98,9 +98,11 @@ fun LibraryScreen(
     val message by viewModel.message.collectAsStateWithLifecycle()
     val refreshState by appRefreshViewModel.state.collectAsStateWithLifecycle()
     val metadataState by appRefreshViewModel.metadataIdentification.collectAsStateWithLifecycle()
-    val entriesByFileId = entries.associateBy { it.file.id }
-    val identifiedFileIds = entries.filterNot { it.isUnknown }.mapTo(hashSetOf()) { it.file.id }
-    val identifiedCount = files.count { it.id in identifiedFileIds }
+    val entriesByFileId = remember(entries) { entries.associateBy { it.file.id } }
+    val identifiedCount = remember(entries, files) {
+        val identified = entries.filterNot { it.isUnknown }.mapTo(hashSetOf()) { it.file.id }
+        files.count { it.id in identified }
+    }
     val unknownCount = files.size - identifiedCount
     var editingFile by remember { mutableStateOf<MediaFile?>(null) }
     var pendingFolderRemoval by remember { mutableStateOf<SelectedFolder?>(null) }
@@ -116,8 +118,11 @@ fun LibraryScreen(
     var openNasId by remember { mutableStateOf<Long?>(null) }
     var addingNas by remember { mutableStateOf(false) }
     val openNas = nasFolders.firstOrNull { it.id == openNasId }
-    val shownFiles = if (openNas != null) files.filter { it.folderId == openNas.id } else files
-    val nasNames = nasFolders.associate { it.id to it.displayName }
+    val shownFiles = remember(files, openNas?.id) {
+        if (openNas != null) files.filter { it.folderId == openNas.id } else files
+    }
+    val nasNames = remember(nasFolders) { nasFolders.associate { it.id to it.displayName } }
+    val fileCounts = remember(files) { files.groupingBy { it.folderId }.eachCount() }
     val editingTarget = editingFile?.let { file ->
         file to entriesByFileId[file.id]
     }
@@ -238,7 +243,7 @@ fun LibraryScreen(
             items(nasFolders, key = { "nas-${it.id}" }) { folder ->
                 NasCard(
                     folder = folder,
-                    fileCount = files.count { it.folderId == folder.id },
+                    fileCount = fileCounts[folder.id] ?: 0,
                     offline = folder.id in offlineNas,
                     selected = openNasId == folder.id,
                     scan = nasScans[folder.id],

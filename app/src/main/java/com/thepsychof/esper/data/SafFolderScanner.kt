@@ -179,7 +179,11 @@ class SafFolderScanner(
 
     private fun isSupportedMedia(name: String?): Boolean {
         val extension = name?.substringAfterLast('.', "")?.lowercase() ?: return false
-        return extension in setOf(
+        return extension in MEDIA_EXTENSIONS
+    }
+
+    private companion object {
+        val MEDIA_EXTENSIONS = setOf(
             "mp4", "mkv", "webm", "avi", "mov", "m4v", "mpg", "mpeg", "ts",
             "m2ts", "mts", "vob", "wmv", "flv", "3gp", "ogv", "divx", "rmvb", "asf",
         )

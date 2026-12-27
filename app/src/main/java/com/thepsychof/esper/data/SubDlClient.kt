@@ -42,10 +42,25 @@ object SubDlSettings {
     private fun prefs(context: Context) =
         context.getSharedPreferences("subtitle_provider", Context.MODE_PRIVATE)
 
-    fun readKey(context: Context): String = prefs(context).getString("subdl_key", "").orEmpty()
+    fun readKey(context: Context): String {
+        val preferences = prefs(context)
+        // Keys saved by older versions were plain text: encrypt them on first read.
+        preferences.getString("subdl_key", null)?.let { plain ->
+            saveKey(context, plain)
+            return plain
+        }
+        val stored = preferences.getString("subdl_key_secure", null) ?: return ""
+        return runCatching { SecretStore().decrypt(stored) }.getOrNull().orEmpty()
+    }
 
     fun saveKey(context: Context, key: String) {
-        prefs(context).edit().putString("subdl_key", key).apply()
+        val editor = prefs(context).edit().remove("subdl_key")
+        if (key.isBlank()) {
+            editor.remove("subdl_key_secure")
+        } else {
+            editor.putString("subdl_key_secure", SecretStore().encrypt(key))
+        }
+        editor.apply()
     }
 
     fun readLanguage(context: Context): String = prefs(context).getString("language", "EN") ?: "EN"
@@ -127,14 +142,23 @@ class SubDlClient(private val apiKey: String) {
         )
     }
 
-    private fun get(url: String, useHeaderKey: Boolean): ByteArray {
-        val connection = URL(url).openConnection() as HttpURLConnection
+    private fun get(url: String, useHeaderKey: Boolean, redirectsLeft: Int = 3): ByteArray {
+        val target = URL(url)
+        val connection = target.openConnection() as HttpURLConnection
         try {
+            connection.instanceFollowRedirects = false
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
             connection.setRequestProperty("User-Agent", "Esper")
             if (useHeaderKey) connection.setRequestProperty("x-api-key", apiKey)
             val code = connection.responseCode
+            if (code in setOf(301, 302, 303, 307, 308)) {
+                val next = connection.getHeaderField("Location")?.let { URL(target, it) }
+                if (next == null || next.protocol != "https" || redirectsLeft == 0) {
+                    throw IOException("SubDL returned an unsafe redirect.")
+                }
+                return get(next.toString(), useHeaderKey && next.host == target.host, redirectsLeft - 1)
+            }
             if (code == 401 || code == 403) {
                 throw IOException("SubDL rejected the API key. Check it and try again.")
             }
@@ -152,24 +176,34 @@ class SubDlClient(private val apiKey: String) {
         val isZip = bytes.size > 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
         if (!isZip) return "subtitle.srt" to bytes
         val supported = setOf("srt", "vtt", "ass", "ssa")
-        val entries = mutableListOf<Pair<String, ByteArray>>()
-        ZipInputStream(bytes.inputStream()).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
-                val extension = entry.name.substringAfterLast('.', "").lowercase()
-                if (entry.isDirectory || extension !in supported) continue
-                runCatching { readLimited(zip, MAX_BYTES) }.getOrNull()?.let { entries += entry.name to it }
-            }
-        }
-        if (entries.isEmpty()) throw IOException("The download did not contain a subtitle file.")
         val pattern = if (season != null && episode != null) {
             Regex("(?i)(s0*$season[ ._-]*e0*$episode(?!\\d))|(\\b0*${season}x0*$episode(?!\\d))")
         } else {
             null
         }
-        return pattern?.let { regex -> entries.firstOrNull { regex.containsMatchIn(it.first) } }
-            ?: entries.firstOrNull { it.first.lowercase().endsWith(".srt") }
-            ?: entries.first()
+        // Lower is better: matching episode, then any SRT, then other formats.
+        val goal = if (pattern == null) 1 else 0
+        var best: Pair<String, ByteArray>? = null
+        var bestRank = Int.MAX_VALUE
+        var scanned = 0
+        ZipInputStream(bytes.inputStream()).use { zip ->
+            while (bestRank > goal && scanned++ < 500) {
+                val entry = zip.nextEntry ?: break
+                val extension = entry.name.substringAfterLast('.', "").lowercase()
+                if (entry.isDirectory || extension !in supported) continue
+                val rank = when {
+                    pattern?.containsMatchIn(entry.name) == true -> 0
+                    extension == "srt" -> 1
+                    else -> 2
+                }
+                if (rank >= bestRank) continue
+                runCatching { readLimited(zip, MAX_BYTES) }.getOrNull()?.let {
+                    best = entry.name to it
+                    bestRank = rank
+                }
+            }
+        }
+        return best ?: throw IOException("The download did not contain a subtitle file.")
     }
 
     private fun readLimited(input: InputStream, limit: Int): ByteArray {

@@ -2,6 +2,8 @@ package com.thepsychof.esper.data
 
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -179,9 +181,15 @@ class TraktOAuth(
     }
 
     suspend fun validAccessToken(forceRefresh: Boolean = false): String? {
+        val seenToken = settings.getSecret(IntegrationSettingsRepository.TRAKT_ACCESS_TOKEN)
+        return refreshMutex.withLock { lockedAccessToken(forceRefresh, seenToken) }
+    }
+
+    private suspend fun lockedAccessToken(forceRefresh: Boolean, seenToken: String?): String? {
         val accessToken = settings.getSecret(IntegrationSettingsRepository.TRAKT_ACCESS_TOKEN)
         val expiry = settings.traktTokenExpiry() ?: 0L
-        if (!forceRefresh && !accessToken.isNullOrBlank() &&
+        val refreshedMeanwhile = accessToken != seenToken
+        if ((!forceRefresh || refreshedMeanwhile) && !accessToken.isNullOrBlank() &&
             expiry > System.currentTimeMillis() + TOKEN_EXPIRY_SKEW_MS
         ) {
             return accessToken
@@ -211,7 +219,7 @@ class TraktOAuth(
         }
     }
 
-    suspend fun disconnect() = settings.clearTraktCredentials()
+    suspend fun disconnect() = refreshMutex.withLock { settings.clearTraktCredentials() }
 
     suspend fun account(accessToken: String): TraktAccount? = loadAccount(accessToken)
 
@@ -312,5 +320,6 @@ class TraktOAuth(
         private const val TOKEN_URL = "https://auth.trakt.tv/oauth/token"
         private const val ACCOUNT_URL = "https://api.trakt.tv/users/settings"
         private const val TOKEN_EXPIRY_SKEW_MS = 60_000L
+        private val refreshMutex = Mutex()
     }
 }

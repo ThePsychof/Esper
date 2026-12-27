@@ -257,14 +257,16 @@ fun WatchPartyScreen(
             text = {
                 OutlinedTextField(
                     value = code,
-                    onValueChange = { code = it.uppercase().filter(Char::isLetterOrDigit).take(6) },
+                    onValueChange = {
+                        code = it.uppercase().filter(Char::isLetterOrDigit).take(PartySession.CODE_LENGTH)
+                    },
                     singleLine = true,
                     label = { Text("Room code") },
                 )
             },
             confirmButton = {
                 TextButton(
-                    enabled = code.length == 6,
+                    enabled = code.length == PartySession.CODE_LENGTH,
                     onClick = {
                         joinTarget = null
                         PartySession.join(context, room.host, room.port, code, displayName)

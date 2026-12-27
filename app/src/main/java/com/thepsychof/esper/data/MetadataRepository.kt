@@ -15,6 +15,11 @@ import java.net.URL
 import java.text.Normalizer
 import java.util.Locale
 
+private fun JSONObject.optText(name: String): String? =
+    optString(name).takeIf { it.isNotBlank() && it != "null" }
+
+private fun String?.withoutNullText(): String? = takeUnless { it == "null" }
+
 data class TmdbCandidate(
     val id: Int,
     val title: String,
@@ -36,8 +41,8 @@ internal fun parseTmdbEpisodeMetadata(body: String): Map<Int, TmdbEpisodeMetadat
         for (index in 0 until episodes.length()) {
             val episode = episodes.optJSONObject(index) ?: continue
             val number = episode.optInt("episode_number").takeIf { it > 0 } ?: continue
-            val title = episode.optString("name").takeIf(String::isNotBlank)
-            val stillPath = episode.optString("still_path").takeIf(String::isNotBlank)
+            val title = episode.optText("name")
+            val stillPath = episode.optText("still_path")
             if (title != null || stillPath != null) {
                 put(number, TmdbEpisodeMetadata(title, stillPath))
             }
@@ -200,19 +205,7 @@ class HttpTmdbClient(
             .appendQueryParameter("api_key", apiKey)
             .appendQueryParameter("language", Locale.getDefault().toLanguageTag())
             .build()
-        val connection = URL(url.toString()).openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 20_000
-            connection.requestMethod = "GET"
-            connection.setRequestProperty("Accept", "application/json")
-            val status = connection.responseCode
-            if (status !in 200..299) throw java.io.IOException("TMDB episode metadata request failed (HTTP $status).")
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            parseTmdbEpisodeMetadata(body)
-        } finally {
-            connection.disconnect()
-        }
+        parseTmdbEpisodeMetadata(requestJson(url).toString())
     }
 
     private fun requireApiKey() {
@@ -246,15 +239,14 @@ class HttpTmdbClient(
     }
 
     private fun JSONObject.toCandidate(kind: MediaKind): TmdbCandidate? {
-        val date = optString(if (kind == MediaKind.MOVIE) "release_date" else "first_air_date")
-            .takeIf(String::isNotBlank)
+        val date = optText(if (kind == MediaKind.MOVIE) "release_date" else "first_air_date")
         return TmdbCandidate(
             id = optInt("id").takeIf { it > 0 } ?: return null,
             title = optString(if (kind == MediaKind.MOVIE) "title" else "name"),
             year = date?.take(4)?.toIntOrNull(),
-            overview = optString("overview").takeIf(String::isNotBlank),
-            posterPath = optString("poster_path").takeIf(String::isNotBlank),
-            backdropPath = optString("backdrop_path").takeIf(String::isNotBlank),
+            overview = optText("overview"),
+            posterPath = optText("poster_path"),
+            backdropPath = optText("backdrop_path"),
             releaseDate = date,
         )
     }
@@ -437,6 +429,7 @@ class MetadataRepository(
     suspend fun identifyPendingLibrary(
         onProgress: (MetadataIdentificationProgress) -> Unit,
     ): MetadataIdentificationResult {
+        removeStoredNullText()
         val availableFiles = database.mediaFileDao().getAvailable()
         val automaticFileIds = availableFiles.mapTo(hashSetOf()) { it.id }
         val pendingMovies = database.movieDao().getAll()
@@ -560,6 +553,7 @@ class MetadataRepository(
             val shows: List<TvShow> = emptyList(),
         )
 
+        removeStoredNullText()
         val availableFileIds = database.mediaFileDao().getAvailable().mapTo(hashSetOf()) { it.id }
         val staleMovies = database.movieDao().getAll()
             .filter { it.tmdbId != null && it.mediaFileId in availableFileIds }
@@ -702,6 +696,34 @@ class MetadataRepository(
         }
     }
 
+    private suspend fun removeStoredNullText() = database.withTransaction {
+        database.movieDao().getAll().forEach { movie ->
+            val clean = movie.copy(
+                overview = movie.overview.withoutNullText(),
+                posterPath = movie.posterPath.withoutNullText(),
+                backdropPath = movie.backdropPath.withoutNullText(),
+                releaseDate = movie.releaseDate.withoutNullText(),
+            )
+            if (clean != movie) database.movieDao().update(clean)
+        }
+        database.tvShowDao().getAll().forEach { show ->
+            val clean = show.copy(
+                overview = show.overview.withoutNullText(),
+                posterPath = show.posterPath.withoutNullText(),
+                backdropPath = show.backdropPath.withoutNullText(),
+                firstAirDate = show.firstAirDate.withoutNullText(),
+            )
+            if (clean != show) database.tvShowDao().update(clean)
+        }
+        database.episodeDao().getAll().forEach { episode ->
+            val clean = episode.copy(
+                title = episode.title.withoutNullText(),
+                stillPath = episode.stillPath.withoutNullText(),
+            )
+            if (clean != episode) database.episodeDao().update(clean)
+        }
+    }
+
     private fun Long?.isStale(): Boolean =
         this == null || now() - this >= cacheLifetimeMs
 
@@ -729,10 +751,10 @@ class MetadataRepository(
                 id = item.optInt("id"),
                 title = item.optString("title"),
                 year = item.optInt("year").takeIf { it > 0 },
-                overview = item.optString("overview").takeIf(String::isNotBlank),
-                posterPath = item.optString("poster").takeIf(String::isNotBlank),
-                backdropPath = item.optString("backdrop").takeIf(String::isNotBlank),
-                releaseDate = item.optString("date").takeIf(String::isNotBlank),
+                overview = item.optText("overview"),
+                posterPath = item.optText("poster"),
+                backdropPath = item.optText("backdrop"),
+                releaseDate = item.optText("date"),
             )
         }
     }

@@ -20,6 +20,7 @@ internal class ResumableFileDownloader {
         onProgress: (Int) -> Unit,
     ): File {
         require(expectedSize > 0)
+        require(url.startsWith("https://")) { "Updates must be downloaded over HTTPS." }
         if (partialFile.exists() && partialFile.length() == expectedSize) {
             if (matchesSha256(partialFile, expectedSha256)) {
                 onProgress(100)
@@ -62,7 +63,8 @@ internal class ResumableFileDownloader {
             val digest = MessageDigest.getInstance("SHA-256")
             if (append) partialFile.updateDigest(digest)
             var downloaded = existingBytes
-            onProgress(((downloaded * 100) / expectedSize).toInt())
+            var lastPercent = ((downloaded * 100) / expectedSize).toInt()
+            onProgress(lastPercent)
 
             connection.inputStream.use { input ->
                 FileOutputStream(partialFile, append).use { output ->
@@ -77,7 +79,11 @@ internal class ResumableFileDownloader {
                         }
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
-                        onProgress(((downloaded * 100) / expectedSize).toInt())
+                        val percent = ((downloaded * 100) / expectedSize).toInt()
+                        if (percent != lastPercent) {
+                            lastPercent = percent
+                            onProgress(percent)
+                        }
                     }
                 }
             }
