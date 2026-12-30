@@ -54,7 +54,12 @@ class LibraryRepository(
     private val database: EsperDatabase,
 ) {
     val folders: Flow<List<SelectedFolder>> = database.selectedFolderDao().observeAll()
-        .map { list -> list.filterNot { it.treeUri == NETWORK_STREAM_FOLDER_URI || isNasUri(it.treeUri) } }
+        .map { list ->
+            list.filterNot {
+                it.treeUri == NETWORK_STREAM_FOLDER_URI || it.treeUri == STREAM_LINKS_FOLDER_URI ||
+                    isNasUri(it.treeUri)
+            }
+        }
     val mediaFiles: Flow<List<MediaFile>> = database.mediaFileDao().observeAvailable()
     private val scanner = SafFolderScanner(context.applicationContext, database)
     private val browser = BrowseRepository(database)
@@ -73,7 +78,9 @@ class LibraryRepository(
     suspend fun scanAll(): List<ScanResult> = withContext(Dispatchers.IO) {
         scanMutex.withLock {
             val results = database.selectedFolderDao().getAll()
-                .filterNot { it.treeUri == NETWORK_STREAM_FOLDER_URI }
+                .filterNot {
+                    it.treeUri == NETWORK_STREAM_FOLDER_URI || it.treeUri == STREAM_LINKS_FOLDER_URI
+                }
                 .mapNotNull { folder ->
                     if (isNasUri(folder.treeUri)) {
                         // An offline NAS keeps its index and must not fail the whole refresh.
@@ -139,8 +146,8 @@ class LibraryRepository(
         scanMutex.withLock {
             val file = database.mediaFileDao().findById(mediaFileId)
                 ?: return@withLock MediaDeletionResult.NOT_FOUND
-            if (isNasUri(file.contentUri)) {
-                // Only the phone forgets it. The file on the NAS is never touched.
+            if (isNasUri(file.contentUri) || isStreamLink(file.contentUri)) {
+                // Only the phone forgets it. The file on the server is never touched.
                 database.withTransaction {
                     database.mediaFileDao().hide(mediaFileId)
                     database.playbackStatusDao().deleteForMedia(mediaFileId)

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#08090F">
 <title>Esper | Your local library, made cinematic</title>
-<meta name="description" content="Esper is an Android video player that turns your folders into a cinematic movie and TV library. Media3 + FFmpeg, watch parties, online subtitles, private by design.">
+<meta name="description" content="Esper is a free, open source Android video player that turns your folders, NAS and stream links into a cinematic movie and TV library. Media3 + FFmpeg, watch parties, screen mirroring, online subtitles.">
 <meta property="og:title" content="Esper | Your local library, made cinematic">
 <meta property="og:description" content="An Android video player for your movies and TV shows. Powered by Media3 and FFmpeg.">
 <meta property="og:image" content="assets/brand/web/pwa-512.png">
@@ -513,7 +513,7 @@ footer .cols,footer .links{justify-content:center}
     <div class="card s2 reveal">
       <div class="ico">&#128070;</div>
       <h3>Gesture controls</h3>
-      <p>Swipe to seek, brightness and volume. Pinch to zoom. Lock the controls when the cat walks over the screen.</p>
+      <p>Swipe to seek, brightness and volume, and swap sides if you like. Pinch to zoom. Lock the controls when the cat walks over the screen.</p>
     </div>
     <div class="card s2 reveal" style="--d:.08s">
       <div class="ico">&#128172;</div>
@@ -527,8 +527,8 @@ footer .cols,footer .links{justify-content:center}
     </div>
     <div class="card s3 reveal">
       <div class="ico">&#128279;</div>
-      <h3>Network playback</h3>
-      <p>Paste an HTTP or HTTPS media link from the player menu and stream it in Esper. Add it to your history afterwards.</p>
+      <h3>Stream links</h3>
+      <p>Paste one or many HTTP or HTTPS media links. Play them now or keep them in your library, with no downloading.</p>
     </div>
     <div class="card s3 reveal" style="--d:.08s">
       <div class="ico">&#128190;</div>
@@ -538,7 +538,12 @@ footer .cols,footer .links{justify-content:center}
     <div class="card s3 reveal" style="--d:.1s">
       <div class="ico">&#127916;</div>
       <h3>Pro-level playback tools</h3>
-      <ul><li>A&ndash;B repeat &amp; sleep timer</li><li>Picture-in-picture &amp; rotation lock</li><li>Screenshots, queue &amp; auto next episode</li><li>Audio and subtitle track selection</li></ul>
+      <ul><li>A&ndash;B repeat &amp; sleep timer</li><li>Picture-in-picture &amp; rotation lock</li><li>Screenshots, queue &amp; auto next episode</li><li>Audio and subtitle track selection</li><li>volume boost beyond 100%</li></ul>
+    </div>
+    <div class="card s3 reveal" style="--d:.08s">
+      <div class="ico">&#128250;</div>
+      <h3>Screen mirroring</h3>
+      <p>Send it to your TV with Smart View or Miracast on supported phones. Show it on the TV only, or on both screens.</p>
     </div>
   </div>
 </div></section>
@@ -636,7 +641,7 @@ footer .cols,footer .links{justify-content:center}
   const $ = (s) => document.querySelector(s);
 
   /* ticker */
-  const tags = ["Media3","FFmpeg","MKV","MP4","AV1","HEVC","H.264","VP9","TrueHD","DTS","AC-3","FLAC","ASS / SSA","SRT","WebVTT","PGS","Picture-in-Picture","Watch Party","SMB","NFS","SFTP","WebDAV","DLNA","Trakt","Simkl","FlickList","Letterboxd","SubDL"];
+  const tags = ["Media3","FFmpeg","MKV","MP4","AV1","HEVC","H.264","VP9","TrueHD","DTS","AC-3","FLAC","ASS / SSA","SRT","WebVTT","PGS","Picture-in-Picture","Watch Party","SMB","NFS","SFTP","WebDAV","DLNA","Stream Links","Screen Mirroring","Trakt","Simkl","FlickList","Letterboxd","SubDL"];
   $("#track").innerHTML = [...tags, ...tags].map((t) => `<span>${t}</span>`).join("");
 
   /* scroll reveal */
@@ -718,7 +723,7 @@ footer .cols,footer .links{justify-content:center}
       <div class="hd"><span class="lg"><i>${ic("play")}</i>ESPER</span>${ic("menu")}</div>
       <div class="pg on" data-p="home">
         <div class="tt"><h4>Your cinema</h4><span class="rb ol">${ic("plus")}</span></div>
-        <div class="hero2"><small>CONTINUE YOUR STORY</small><h5>Ember Crown</h5>
+        <div class="hero2"><h5>Ember Crown</h5>
           <p>A fragile peace cracks as old rivalries wake beneath the mountain. One crown, three heirs, and no way back.</p>
           <div class="acts"><span class="play" data-go="player">${ic("play")}</span><span class="rb">${ic("info")}</span></div></div>
         <div class="tt sm"><h4>Continue watching</h4><span class="mu">1 in progress</span></div>

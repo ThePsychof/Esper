@@ -901,6 +901,7 @@ private fun EntryActionMenu(
         },
     )
     if (!showLevel) {
+        UpdateLinkMenuItem(entry.file) { dismiss() }
         DropdownMenuItem(
             text = { Text("Delete", color = EsperColors.Error) },
             leadingIcon = { EsperIcon(EsperGlyph.TRASH, null, Modifier.size(20.dp), EsperColors.Error) },

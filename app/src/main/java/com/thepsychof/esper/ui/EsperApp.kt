@@ -99,6 +99,15 @@ import androidx.compose.ui.text.font.FontWeight
 import com.thepsychof.esper.R
 import com.thepsychof.esper.data.NasLink
 import com.thepsychof.esper.data.isNasUri
+import com.thepsychof.esper.data.StreamLinks
+import com.thepsychof.esper.data.isStreamLink
+import com.thepsychof.esper.ui.screens.LinkUpdateRequests
+import com.thepsychof.esper.ui.screens.UpdateLinkDialog
+import com.thepsychof.esper.ui.screens.LinkPlanPreview
+import com.thepsychof.esper.ui.screens.applyLinkUpdates
+import com.thepsychof.esper.ui.screens.rememberLinkPlan
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.thepsychof.esper.ui.theme.EsperColors
 import com.thepsychof.esper.ui.theme.esperBackdrop
 import com.thepsychof.esper.ui.theme.EsperHudShape
@@ -280,6 +289,10 @@ fun EsperApp(
         val onNas by androidx.compose.runtime.produceState(false, request) {
             value = request.fileIds.all { com.thepsychof.esper.data.NasLibrary.isNasFile(appContext, it) }
         }
+        val isLink by androidx.compose.runtime.produceState(false, request) {
+            val files = com.thepsychof.esper.data.EsperDatabase.getInstance(appContext).mediaFileDao()
+            value = request.fileIds.all { id -> files.findById(id)?.let { isStreamLink(it.contentUri) } == true }
+        }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { pendingDelete = null },
             modifier = Modifier.border(1.dp, EsperGlass.Edge, RoundedCornerShape(28.dp)),
@@ -288,7 +301,7 @@ fun EsperApp(
             textContentColor = EsperColors.Text,
             title = {
                 Text(
-                    if (onNas) "Remove from Esper?" else "Delete forever?",
+                    if (onNas || isLink) "Remove from Esper?" else "Delete forever?",
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     fontWeight = FontWeight.Bold,
@@ -296,7 +309,9 @@ fun EsperApp(
             },
             text = {
                 Text(
-                    if (onNas) {
+                    if (isLink) {
+                        "\"${request.name}\" will be removed from your library. Your watch history stays."
+                    } else if (onNas) {
                         "\"${request.name}\" will be removed from your phone. The files on the NAS stay."
                     } else if (request.isShow) {
                         "All ${request.fileIds.size} episode files of \"${request.name}\" will be erased from your phone."
@@ -388,9 +403,34 @@ fun EsperApp(
         }
     }
 
+    // The title whose link is being replaced, and the player to open if the user tries it anyway.
+    var linkRequest by remember { mutableStateOf<Pair<Long, String?>?>(null) }
+    DisposableEffect(Unit) {
+        LinkUpdateRequests.handler = { linkRequest = it to null }
+        onDispose { LinkUpdateRequests.handler = {} }
+    }
+    linkRequest?.let { (fileId, route) ->
+        UpdateLinkDialog(
+            fileId = fileId,
+            onTry = route?.let {
+                {
+                    linkRequest = null
+                    navController.navigate(it)
+                }
+            },
+            onDismiss = { linkRequest = null },
+        )
+    }
+
     fun openPlayer(uri: String, title: String, mediaFileId: Long? = null) {
         appRefreshViewModel.consumeMessage()
-        navController.navigate(playerRoute(uri, title, mediaFileId) { Uri.encode(it) })
+        val route = playerRoute(uri, title, mediaFileId) { Uri.encode(it) }
+        val gone = StreamLinks.isExpired(uri) || uri in StreamLinks.deadLinks(appContext).value
+        if (mediaFileId != null && isStreamLink(uri) && gone) {
+            linkRequest = mediaFileId to route
+            return
+        }
+        navController.navigate(route)
     }
     var showNetworkDialog by remember { mutableStateOf(false) }
     var networkUrl by remember { mutableStateOf("") }
@@ -412,41 +452,94 @@ fun EsperApp(
                 else -> "https://$trimmedUrl"
             }?.takeIf { !Uri.parse(it).host.isNullOrBlank() }
         }
+        // Several links in the box are detected on their own and can only be added.
+        val pasted = StreamLinks.extract(networkUrl)
+        val bulk = pasted.size > 1
+        val addable = pasted.ifEmpty { listOfNotNull(streamUrl?.takeIf(::isStreamLink)) }
+        val plan = rememberLinkPlan(addable)
         PlayerDialog(
             onDismissRequest = { showNetworkDialog = false },
             title = { Text("Network stream") },
             text = {
-                OutlinedTextField(
-                    value = networkUrl,
-                    onValueChange = { networkUrl = it },
-                    singleLine = true,
-                    label = { Text("Media link") },
-                    placeholder = { Text("https://, smb://, sftp://…") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                )
+                Column {
+                    OutlinedTextField(
+                        value = networkUrl,
+                        onValueChange = { networkUrl = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 4,
+                        label = { Text(if (bulk) "${pasted.size} links" else "Media link") },
+                        placeholder = { Text("https://, smb://, sftp://…") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                    LinkPlanPreview(plan)
+                }
             },
             confirmButton = {
-                TextButton(
-                    enabled = streamUrl != null,
-                    onClick = {
-                        streamUrl?.let { url ->
-                            showNetworkDialog = false
-                            networkUrl = ""
-                            val playUrl = if (isNasUri(url)) {
-                                NasLink.prepare(appContext, url)
-                            } else {
-                                url
-                            }
-                            val parsed = Uri.parse(playUrl)
-                            openPlayer(
-                                playUrl,
-                                parsed.lastPathSegment?.takeIf(String::isNotBlank)
-                                    ?: parsed.host
-                                    ?: "Network stream",
-                            )
-                        }
-                    },
-                ) { Text("Play") }
+                Row {
+                    if (addable.isNotEmpty() && plan == null) {
+                        TextButton(enabled = false, onClick = {}) { Text("Checking…") }
+                    }
+                    if (plan != null && plan.updates.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                showNetworkDialog = false
+                                networkUrl = ""
+                                scope.launch {
+                                    val updated = applyLinkUpdates(appContext, plan.updates)
+                                    snackbarHostState.showEsperSnackbar(
+                                        if (updated == 1) "Updated 1 link" else "Updated $updated links",
+                                        EsperNotificationType.SUCCESS,
+                                    )
+                                }
+                            },
+                        ) { Text("Update ${plan.updates.size}") }
+                    }
+                    if (plan != null && (plan.fresh.isNotEmpty() || plan.updates.isEmpty())) {
+                        val toAdd = plan.fresh.ifEmpty { addable }
+                        TextButton(
+                            onClick = {
+                                showNetworkDialog = false
+                                networkUrl = ""
+                                scope.launch {
+                                    val added = StreamLinks.add(appContext, toAdd)
+                                    // Fetches posters and details for the new titles.
+                                    appRefreshViewModel.refresh()
+                                    snackbarHostState.showEsperSnackbar(
+                                        when (added) {
+                                            0 -> "Already in your library"
+                                            1 -> "Added 1 link"
+                                            else -> "Added $added links"
+                                        },
+                                        EsperNotificationType.SUCCESS,
+                                    )
+                                }
+                            },
+                        ) { Text(if (toAdd.size > 1) "Add ${toAdd.size} links" else "Add") }
+                    }
+                    if (!bulk) {
+                        TextButton(
+                            enabled = streamUrl != null,
+                            onClick = {
+                                streamUrl?.let { url ->
+                                    showNetworkDialog = false
+                                    networkUrl = ""
+                                    val playUrl = if (isNasUri(url)) {
+                                        NasLink.prepare(appContext, url)
+                                    } else {
+                                        url
+                                    }
+                                    val parsed = Uri.parse(playUrl)
+                                    openPlayer(
+                                        playUrl,
+                                        parsed.lastPathSegment?.takeIf(String::isNotBlank)
+                                            ?: parsed.host
+                                            ?: "Network stream",
+                                    )
+                                }
+                            },
+                        ) { Text("Play") }
+                    }
+                }
             },
             dismissButton = { TextButton(onClick = { showNetworkDialog = false }) { Text("Cancel") } },
         )

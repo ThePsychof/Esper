@@ -55,6 +55,7 @@ import com.thepsychof.esper.data.BrowseEntry
 import com.thepsychof.esper.data.EsperDatabase
 import com.thepsychof.esper.data.NasLibrary
 import com.thepsychof.esper.data.isNasUri
+import com.thepsychof.esper.data.isStreamLink
 import kotlinx.coroutines.flow.map
 import com.thepsychof.esper.data.FilenameParser
 import com.thepsychof.esper.data.ManualMediaIdentification
@@ -318,6 +319,7 @@ fun LibraryScreen(
                             }
                             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                                 if (isNasUri(file.contentUri)) NasIcon(Modifier.padding(end = 4.dp))
+                                if (isStreamLink(file.contentUri)) LinkIcon(Modifier.padding(end = 4.dp))
                                 if (busy) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.padding(horizontal = 8.dp).size(18.dp),

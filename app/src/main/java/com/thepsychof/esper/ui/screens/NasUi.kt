@@ -114,7 +114,7 @@ internal fun rememberOfflineNas(): Set<Long> {
 @Composable
 internal fun Modifier.nasTagged(files: List<MediaFile>): Modifier {
     val offline by NasStatus.offline.collectAsStateWithLifecycle()
-    if (files.none { isNasUri(it.contentUri) }) return this
+    if (files.none { isNasUri(it.contentUri) }) return linkTagged(files)
     val dimmed = files.all { isNasUri(it.contentUri) && it.folderId in offline }
     return alpha(if (dimmed) 0.45f else 1f).drawWithContent {
         drawContent()

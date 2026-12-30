@@ -181,6 +181,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         override fun onPlaybackStateChanged(playbackState: Int) {
             refresh()
             if (playbackState == Player.STATE_READY) partyBridge.reapply()
+            if (playbackState == Player.STATE_READY) {
+                // A link that plays again is no longer gray.
+                currentUri?.let { com.thepsychof.esper.data.StreamLinks.setDead(getApplication(), it, false) }
+            }
             if (playbackState == Player.STATE_ENDED && !completionRecordedForCurrentMedia) {
                 completionRecordedForCurrentMedia = true
                 if (mediaFileId == null && (isNetworkStream(currentUri) || PartySession.isActive())) {
@@ -241,6 +245,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             android.util.Log.w("EsperPlayer", "Playback error ${error.errorCodeName}", error)
             if (retryWithFfmpeg(error)) return
             if (retryAutomatically(error)) return
+            val status = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                .firstOrNull()?.responseCode
+            if (status in listOf(401, 403, 404, 410)) {
+                // The server refused the link itself. A lost connection never gets here.
+                currentUri?.takeIf { com.thepsychof.esper.data.isStreamLink(it) }
+                    ?.let { com.thepsychof.esper.data.StreamLinks.setDead(getApplication(), it, true) }
+            }
             _state.value = _state.value.copy(
                 error = when (error.errorCode) {
                     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,

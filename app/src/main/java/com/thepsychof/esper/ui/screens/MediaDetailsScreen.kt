@@ -338,6 +338,7 @@ fun MediaDetailsScreen(
                                 },
                             )
                         }
+                        UpdateLinkMenuItem(entry.file) { menuOpen = false }
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -635,6 +636,7 @@ private fun EpisodeDetailRow(
                             quickSync.syncFiles(setOf(entry.file.id), includeShows = false)
                         },
                     )
+                    UpdateLinkMenuItem(entry.file) { menuOpen = false }
                     DropdownMenuItem(
                         text = { Text("Delete", color = EsperColors.Error) },
                         leadingIcon = { EsperIcon(EsperGlyph.TRASH, null, Modifier.size(20.dp), EsperColors.Error) },

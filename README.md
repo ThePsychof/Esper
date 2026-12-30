@@ -38,6 +38,9 @@ Esper turns selected folders on your Android device into a personal movie and TV
 - Delete video files from your device without losing their watch history.
 - Scan and refresh only the folders you choose.
 - Add network folders from a NAS or home server alongside local ones (see Network library below).
+- Add stream links to your library as titles (see Network playback below).
+- Rate movies and episodes, and sync ratings to your connected services.
+- Review titles Esper couldn't identify and match them later.
 
 ### Network library
 
@@ -59,10 +62,24 @@ Add folders from a NAS or home server alongside your local folders. Esper scans 
 - Remember audio language, subtitle, and playback-speed preferences per title.
 - Screen fit, video positioning, rotation lock, playback control lock, and picture-in-picture.
 - A–B repeat, sleep timer, screenshots, playback queue, and automatic next episode.
+- Optional volume boost beyond 100%.
+- Swap the brightness and volume gesture sides.
 
 ### Network playback
 
-Paste an HTTP or HTTPS media link from the player menu to stream it in Esper. You can add the title to your viewing history after playback.
+Paste an HTTP or HTTPS media link to stream it in Esper, or add it to your library. You can add the title to your viewing history after playback.
+
+- Add several links at once.
+- Linked titles are streamed, never downloaded.
+- Update a link when it changes. Links with a readable expiry are greyed out once they expire.
+
+### Screen mirroring
+
+Mirror to a TV with Samsung Smart View / Miracast on supported devices. Show the video on the TV only, or on both the TV and your phone.
+
+### Themes
+
+Choose the default Cyberpunk look or the Legacy theme.
 
 ### Watch party
 
