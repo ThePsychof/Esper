@@ -6,7 +6,10 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import com.thepsychof.esper.ui.EsperApp
 import com.thepsychof.esper.ui.theme.EsperTheme
 
@@ -20,14 +23,16 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && !fromHistory) traktCallback.value = intent?.data
         enableEdgeToEdge()
         setContent {
-            EsperTheme {
-                EsperApp(
-                    traktAuthorizationCallback = traktCallback.value,
-                    onTraktCallbackHandled = {
-                        traktCallback.value = null
-                        setIntent(intent?.let { Intent(it).apply { data = null } })
-                    },
-                )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                EsperTheme {
+                    EsperApp(
+                        traktAuthorizationCallback = traktCallback.value,
+                        onTraktCallbackHandled = {
+                            traktCallback.value = null
+                            setIntent(intent?.let { Intent(it).apply { data = null } })
+                        },
+                    )
+                }
             }
         }
     }

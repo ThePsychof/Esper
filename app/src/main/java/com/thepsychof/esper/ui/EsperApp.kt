@@ -308,15 +308,19 @@ fun EsperApp(
                 )
             },
             text = {
+                val count = request.fileIds.size
+                val target = if (request.isShow) {
+                    "$count ${if (count == 1) "episode" else "episodes"} of \"${request.name}\""
+                } else {
+                    "\"${request.name}\""
+                }
                 Text(
                     if (isLink) {
-                        "\"${request.name}\" will be removed from your library. Your watch history stays."
+                        "$target will be removed from your library. Your watch history stays."
                     } else if (onNas) {
-                        "\"${request.name}\" will be removed from your phone. The files on the NAS stay."
-                    } else if (request.isShow) {
-                        "All ${request.fileIds.size} episode files of \"${request.name}\" will be erased from your phone."
+                        "$target will be removed from your phone. The files on the NAS stay."
                     } else {
-                        "\"${request.name}\" will be erased from your phone."
+                        "$target will be erased from your phone."
                     },
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,

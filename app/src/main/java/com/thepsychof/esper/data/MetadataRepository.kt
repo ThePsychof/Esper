@@ -332,6 +332,7 @@ class MetadataRepository(
                 ),
             )
         }
+        mergeDuplicateShows()
         refreshEpisodeMetadataForFile(mediaFileId)
         return FileMetadataIdentificationResult.IDENTIFIED
     }
@@ -535,6 +536,8 @@ class MetadataRepository(
             report(pending.getOrNull(processed)?.title)
         }
 
+        mergeDuplicateShows()
+
         return MetadataIdentificationResult(
             processed = processed,
             total = pending.size,
@@ -698,6 +701,33 @@ class MetadataRepository(
                 }
             }
         }
+    }
+
+    /** Different filename spellings can create several rows for one TMDB show. */
+    private suspend fun mergeDuplicateShows() = database.withTransaction {
+        val showDao = database.tvShowDao()
+        val seasonDao = database.seasonDao()
+        val episodeDao = database.episodeDao()
+        showDao.getAll()
+            .filter { it.tmdbId != null }
+            .groupBy { it.tmdbId }
+            .values
+            .filter { it.size > 1 }
+            .forEach { copies ->
+                val counts = copies.associate { it.id to episodeDao.getForShow(it.id).size }
+                val keep = copies.maxByOrNull { counts.getValue(it.id) } ?: return@forEach
+                copies.filter { it.id != keep.id }.forEach { duplicate ->
+                    val seasonNumbers = seasonDao.getForShow(duplicate.id)
+                        .associate { it.id to it.seasonNumber }
+                    episodeDao.getForShow(duplicate.id).forEach { episode ->
+                        val seasonId = seasonNumbers[episode.seasonId]?.let {
+                            seasonDao.upsert(Season(tvShowId = keep.id, seasonNumber = it))
+                        }
+                        episodeDao.update(episode.copy(tvShowId = keep.id, seasonId = seasonId))
+                    }
+                    showDao.delete(duplicate.id)
+                }
+            }
     }
 
     private suspend fun removeStoredNullText() = database.withTransaction {

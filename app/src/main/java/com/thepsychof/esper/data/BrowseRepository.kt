@@ -199,7 +199,15 @@ class BrowseRepository(private val database: EsperDatabase) {
                     }
                     val showDao = database.tvShowDao()
                     val normalizedTitle = title.trim().lowercase(Locale.ROOT)
-                    val showId = showDao.findByNormalizedTitle(normalizedTitle)?.id
+                    val titleKey = title.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
+                    val showId = showDao.getAll()
+                        .filter {
+                            it.normalizedTitle == normalizedTitle ||
+                                (titleKey.isNotEmpty() &&
+                                    it.title.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit) == titleKey)
+                        }
+                        .maxByOrNull { if (it.tmdbId != null) 1 else 0 }
+                        ?.id
                         ?: showDao.insert(TvShow(title = title, normalizedTitle = normalizedTitle))
                     val seasonDao = database.seasonDao()
                     val seasonId = seasonDao.upsert(Season(tvShowId = showId, seasonNumber = seasonNumber))

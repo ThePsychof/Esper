@@ -29,6 +29,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Spacer
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -204,7 +208,25 @@ fun MediaDetailsScreen(
             ?.let { viewModel.choose(entry, it) }
     }
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalBottomBarSpace.current)) {
+    var selection by rememberSaveable(mediaFileId) { mutableStateOf(ArrayList<Long>()) }
+    val selectedEpisodes = orderedEpisodes.filter { it.file.id in selection }
+    val selectedIds = selectedEpisodes.map { it.file.id }.toSet()
+    val selecting = selectedIds.isNotEmpty()
+    fun toggle(id: Long) {
+        selection = ArrayList(if (id in selection) selection - id else selection + id)
+    }
+    fun clearSelection() {
+        selection = ArrayList()
+    }
+    BackHandler(enabled = selecting) { clearSelection() }
+
+    Box(modifier.fillMaxSize()) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            bottom = LocalBottomBarSpace.current + if (selecting) 130.dp else 0.dp,
+        ),
+    ) {
         item {
             Box(Modifier.fillMaxWidth().height(detailsArtworkHeight)) {
                 ArtworkImage(
@@ -517,6 +539,14 @@ fun MediaDetailsScreen(
                                     }
                                     EsperDropdownMenu(expanded = seasonMenu, onDismissRequest = { seasonMenu = false }) {
                                         DropdownMenuItem(
+                                            text = { Text("Select") },
+                                            leadingIcon = { EsperIcon(EsperGlyph.DONE_ALL, null, Modifier.size(20.dp), EsperColors.Violet) },
+                                            onClick = {
+                                                seasonMenu = false
+                                                selection = ArrayList((selection + episodes.map { it.file.id }).distinct())
+                                            },
+                                        )
+                                        DropdownMenuItem(
                                             text = { Text("Watched") },
                                             leadingIcon = { EsperIcon(EsperGlyph.DONE_ALL, null, Modifier.size(20.dp), EsperColors.Cyan) },
                                             onClick = {
@@ -538,10 +568,64 @@ fun MediaDetailsScreen(
                         }
                     }
                     items(episodes.sortedBy { it.episode?.episodeNumber }, key = { "episode-${it.file.id}" }) { episode ->
-                        EpisodeDetailRow(episode, onPlay, viewModel)
+                        EpisodeDetailRow(
+                            episode,
+                            onPlay,
+                            viewModel,
+                            selecting = selecting,
+                            selected = episode.file.id in selectedIds,
+                            onToggle = { toggle(episode.file.id) },
+                        )
                     }
                 }
         }
+    }
+    if (selecting) {
+        val bulkSync: QuickSyncViewModel = viewModel()
+        fun setSelectedStatus(state: WatchState) {
+            selectedEpisodes.forEach { item ->
+                item.episode?.let { viewModel.setEpisodeStatus(it.id, state) }
+            }
+            clearSelection()
+        }
+        Surface(
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, bottom = LocalBottomBarSpace.current + 8.dp),
+            color = EsperColors.Background,
+            contentColor = EsperColors.Text,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, EsperGlass.Edge),
+        ) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${selectedIds.size} selected", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { selection = ArrayList(orderedEpisodes.map { it.file.id }) }) {
+                        Text("All")
+                    }
+                    TextButton(onClick = { clearSelection() }) { Text("Cancel") }
+                }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { setSelectedStatus(WatchState.FINISHED) }) { Text("Watched") }
+                    TextButton(onClick = { setSelectedStatus(WatchState.NONE) }) { Text("Unwatched") }
+                    TextButton(
+                        onClick = {
+                            bulkSync.syncFiles(selectedIds, includeShows = false)
+                            clearSelection()
+                        },
+                    ) { Text("Sync") }
+                    TextButton(
+                        onClick = {
+                            MediaDeleteRequests.showHandler(
+                                selectedIds.toList(),
+                                title,
+                            )
+                        },
+                    ) { Text("Delete", color = EsperColors.Error) }
+                }
+            }
+        }
+    }
     }
 }
 
@@ -551,6 +635,9 @@ private fun EpisodeDetailRow(
     entry: BrowseEntry,
     onPlay: (MediaFile) -> Unit,
     viewModel: BrowseViewModel,
+    selecting: Boolean,
+    selected: Boolean,
+    onToggle: () -> Unit,
 ) {
     val episode = entry.episode
     var menuOpen by remember { mutableStateOf(false) }
@@ -560,9 +647,13 @@ private fun EpisodeDetailRow(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp)
             .nasTagged(listOf(entry.file))
             .esperGlass(RoundedCornerShape(14.dp))
+            .then(
+                if (selected) Modifier.border(1.5.dp, EsperColors.Cyan, RoundedCornerShape(14.dp))
+                else Modifier,
+            )
             .combinedClickable(
-                onClick = { onPlay(entry.file) },
-                onLongClick = { menuOpen = true },
+                onClick = { if (selecting) onToggle() else onPlay(entry.file) },
+                onLongClick = { if (selecting) onToggle() else menuOpen = true },
             ),
         color = Color.Transparent,
         contentColor = EsperColors.Text,
@@ -599,7 +690,9 @@ private fun EpisodeDetailRow(
                     color = if (entry.status?.isWatched == true) EsperColors.Cyan else EsperColors.Muted,
                 )
             }
-            Box {
+            if (selecting) {
+                Checkbox(checked = selected, onCheckedChange = { onToggle() })
+            } else Box {
                 IconButton(
                     onClick = { menuOpen = true },
                     modifier = Modifier.semantics { contentDescription = "Episode options" },
@@ -607,6 +700,14 @@ private fun EpisodeDetailRow(
                     Text("⋮", color = EsperColors.Muted, fontSize = 22.sp)
                 }
                 EsperDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Select") },
+                        leadingIcon = { EsperIcon(EsperGlyph.DONE_ALL, null, Modifier.size(20.dp), EsperColors.Violet) },
+                        onClick = {
+                            menuOpen = false
+                            onToggle()
+                        },
+                    )
                     DropdownMenuItem(
                         text = { Text(if (watched) "Unwatched" else "Watched") },
                         leadingIcon = {
