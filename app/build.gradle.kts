@@ -189,7 +189,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:${libs.versions.media3.get()}")
     implementation("com.hierynomus:smbj:0.15.0")
     implementation("com.emc.ecs:nfs-client:1.1.0")
-    implementation("com.github.mwiede:jsch:2.28.9")
+    implementation("com.github.mwiede:jsch:2.28.10")
     implementation("commons-net:commons-net:3.13.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation(libs.androidx.documentfile)
